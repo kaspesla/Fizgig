@@ -380,6 +380,10 @@ if torch.cuda.is_available():
     except Exception as e:
         print(f"WARN CUDA reported available but device query failed: {e}")
         sys.exit(1)
+elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+    print(f"OK  Apple Silicon graphics (MPS) visible  |  PyTorch {torch.__version__}")
+    print("    On a Mac: bf16 bases, no NF4, 8-bit optimizers or Compile Blocks (those need NVIDIA / AMD).")
+    sys.exit(0)
 else:
     print("WARN PyTorch installed but torch.cuda.is_available() is False.")
     print("     Fizgig training (Klein 9B / Krea 2) needs a CUDA-capable GPU.")
@@ -493,7 +497,10 @@ def print_summary():
     print("\nAI Captioning (Florence-2):")
     print("  - Florence models auto-download from Hugging Face on first use")
     print("  - Model sizes: base (~500MB), large (~1.5GB)")
-    print("  - Runs on GPU via CUDA 13.4 PyTorch (fast)")
+    if platform.system() == "Darwin":
+        print("  - Runs on the Mac's graphics (MPS)")
+    else:
+        print("  - Runs on GPU via CUDA 13.4 PyTorch (fast)")
 
     print("\n" + "=" * 60)
 
@@ -611,7 +618,7 @@ def main():
         sys.exit(1)
 
     # Step 4: Verify CUDA is visible to PyTorch
-    print_step(4, "Verifying CUDA availability")
+    print_step(4, "Verifying the graphics card (CUDA / Apple MPS)")
     verify_cuda()  # Don't fail on this — user may be on a CPU-only machine for prep only
 
     # Step 5: Download InsightFace models

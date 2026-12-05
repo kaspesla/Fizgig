@@ -8,6 +8,8 @@ from typing import Optional, Union
 
 import torch
 
+from fizgig.utils import accel
+
 from fizgig.krea2.model import SingleMMDiTConfig, SingleStreamDiT
 from fizgig.krea2.safetensors_utils import load_safetensors
 
@@ -129,7 +131,7 @@ class ComfyDecodeReader:
         except ValueError:
             self.layers = {}
         self.calc = torch.device(calc_device if calc_device is not None else
-                                 ("cuda" if torch.cuda.is_available() else "cpu"))
+                                 accel.device())
 
     def __enter__(self):
         return self
@@ -238,7 +240,7 @@ def load_krea2_dit(
             raise ValueError(f"{dit_path}: an int8 / older fp8 ComfyUI build loads as plain weights only")
         logger.info(f"Loading Krea 2 DiT from a ComfyUI quantised build, decoded to {dtype}: {dit_path}")
         with ComfyDecodeReader(dit_path, dit.state_dict().keys(),
-                               calc_device=device if device.type == "cuda" else None) as f:
+                               calc_device=device if accel.is_gpu(device) else None) as f:
             sd = {k: f.get_tensor(k, device=loading_device, dtype=dtype) for k in f.keys()}
         dit.load_state_dict(sd, strict=True, assign=True)
         return dit

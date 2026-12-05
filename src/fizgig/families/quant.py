@@ -17,6 +17,7 @@ import logging
 import sys
 
 import torch
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +47,7 @@ def quantize(dit, driver, precision, compute_device, store_device=None):
     else:
         dit._nf4_quantized = True
     gc.collect()
-    torch.cuda.empty_cache()
+    accel.empty_cache()
     logger.info(f"[precision] {precision}{_int8_kind(driver, precision)}: {len(targets)} block Linears quantised; everything else stays bf16")
     return len(targets)
 
@@ -115,7 +116,7 @@ def _stream_load(driver, path, device, precision, swap):
         _stream_fill(dit, driver, f, dtype, path, device, precision, swap)
     dit.eval().requires_grad_(False)
     gc.collect()
-    torch.cuda.empty_cache()
+    accel.empty_cache()
     logger.info(f"[precision] {precision}{_int8_kind(driver, precision)}: {len(_targets(dit, driver))} block Linears quantised; everything else stays bf16")
     return dit
 
@@ -359,6 +360,8 @@ def plan(desc, driver, precision="auto", blocks_to_swap=-1, free_gb=None, margin
     desc.batch_gb's figure at megapixels. adapter_gb: what the run's trainable adapter holds beyond the figures'
     (adapter_extra_gb). dit_path: Auto leaves out a precision that file can't load at (driver.precision_problem:
     MiniMax H3's int8 of its full unpruned file, #357). Returns (precision, blocks_to_swap, reason)."""
+    if accel.is_mps():
+        return _plan_mac(desc, precision, free_gb)
     if free_gb is None:
         free_gb = free_vram_gb()
     extra = batch_extra(desc, megapixels, pictures) + max(0.0, float(adapter_gb or 0))
@@ -416,6 +419,23 @@ def plan(desc, driver, precision="auto", blocks_to_swap=-1, free_gb=None, margin
     return precision, blocks_to_swap, "as set"
 
 
+def _plan_mac(desc, precision, free_gb=None):
+    """plan() on a Mac. The graphics chip shares the Mac's memory, so block swap only copies weights from memory to
+    the same memory: never. NF4 runs on bitsandbytes' CUDA kernels: not offered. int8 runs, but torch._int_mm is ~10x
+    slower than a bf16 matmul on Apple Silicon (an M3 Max, 4096x3072x12288: 250 ms vs 25), so Auto takes bf16 and int8
+    is only used when picked."""
+    if free_gb is None:
+        free_gb = free_vram_gb()
+    if precision == "nf4":
+        raise ValueError(f"{desc.display_name}: NF4 needs an NVIDIA or AMD card (bitsandbytes); on a Mac pick bf16")
+    if precision == "auto":
+        precision = next((p for p in ("bf16", "int8") if p in desc.precisions), desc.precisions[0])
+        return precision, 0, f"a Mac: {precision}, no block swap (memory is shared), {free_gb:.1f} GB free"
+    if precision not in desc.precisions:
+        raise ValueError(f"{desc.display_name} offers {list(desc.precisions)}, not {precision!r}")
+    return precision, 0, f"a Mac: {precision} as set, no block swap (memory is shared)"
+
+
 def batch_extra(desc, megapixels=1.0, pictures=1):
     """GB a batched step needs past one picture's: desc.batch_gb (fixed, per megapixel) for each picture after the
     first."""
@@ -458,9 +478,9 @@ def card_gb():
     sim = os.environ.get("FIZGIG_SIM_VRAM_GB", "").strip()
     if sim:
         return float(sim)
-    if not torch.cuda.is_available():
+    if not accel.is_available():
         return 0.0
-    return torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1024 ** 3
+    return accel.total_memory() / 1024 ** 3
 
 
 def auto_batch(desc, megapixels):
@@ -547,16 +567,16 @@ def apply_vram_cap():
     sim = os.environ.get("FIZGIG_SIM_VRAM_GB", "").strip()
     if not sim or not torch.cuda.is_available():
         return
-    total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1024 ** 3
+    total = accel.total_memory() / 1024 ** 3
     torch.cuda.set_per_process_memory_fraction(min(1.0, (float(sim) - _SIM_OTHERS_GB) / total))
     logger.info(f"[sim] behaving like a {float(sim):g} GB card ({float(sim) - _SIM_OTHERS_GB:.1f} GB for Fizgig)")
 
 
 def free_vram_gb():
     """Free VRAM in GB - of the simulated card when FIZGIG_SIM_VRAM_GB is set."""
-    if not torch.cuda.is_available():
+    if not accel.is_available():
         return 0.0
     sim = os.environ.get("FIZGIG_SIM_VRAM_GB", "").strip()
     if sim:
-        return max(0.0, float(sim) - _SIM_OTHERS_GB - torch.cuda.memory_reserved() / 1024 ** 3)
-    return torch.cuda.mem_get_info()[0] / 1024 ** 3
+        return max(0.0, float(sim) - _SIM_OTHERS_GB - accel.memory_reserved() / 1024 ** 3)
+    return accel.mem_get_info()[0] / 1024 ** 3

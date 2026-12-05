@@ -129,9 +129,18 @@ the optional build failed.
 
 Linux ROCm cache scripts import `fizgig.rocm.cache_exit` only when `FIZGIG_GPU_BACKEND=rocm` (set by `launch_fizgig_amd.sh`); NVIDIA and other platforms call `main()` directly. Opt out with `FIZGIG_ROCM_NO_FAST_EXIT=1 ./launch_fizgig_amd.sh`.
 
+### macOS (Apple Silicon — experimental)
+
+Krea 2 trains on an Apple Silicon Mac's graphics (PyTorch's MPS); the other models are being brought over one at a time. The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
+
+- **Memory is shared** with the rest of the Mac, so there is no block swap. Fizgig counts what Metal lets one app use (about three quarters of the RAM) less what other apps hold right now. Krea 2 at bf16 took about 28 GB at 512 px on an M3 Max (128 GB).
+- **Auto picks bf16.** NF4 needs bitsandbytes' CUDA kernels and is refused. int8 runs, but about 10× slower than bf16, so it is only used when you pick it.
+- **8-bit optimizers** (AdamW8bit and the rest of bitsandbytes') train as AdamW with fp32 state instead, and the log says so. **Compile Blocks** stays off (Triton is NVIDIA / AMD only).
+- Krea 2 measured 10.8 s a step at 512 px on an M3 Max.
+
 ### Linux / macOS (NVIDIA CUDA)
 
-`install_fizgig.py` is CUDA-only (captioning / image prep on macOS; training needs a CUDA or ROCm GPU). On AMD-only Linux hosts it points you to the ROCm installer and exits:
+`install_fizgig.py` installs CUDA PyTorch on Linux, and PyTorch with MPS on a Mac. On AMD-only Linux hosts it points you to the ROCm installer and exits:
 
 ```bash
 python install_fizgig.py

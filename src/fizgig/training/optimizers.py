@@ -125,7 +125,10 @@ def available_optimizers(*, probe: bool = True) -> list[str]:
     Actual optimizer construction still imports and validates its implementation.
     """
     out = []
+    from fizgig.utils import accel
     for name, (module, _desc) in _CATALOG.items():
+        if module == "bitsandbytes" and accel.is_mps():
+            continue                     # bitsandbytes' 8-bit updates are CUDA kernels: they fail on a Mac's first step
         if module is None:
             out.append(name)
             continue
@@ -459,8 +462,15 @@ def create_optimizer(name: str, params, lr: float, args_str: str = "",
         logger.info("[optimizer] %s: ignoring the Optimizer Args left from another optimizer (%s)", name,
                     args_str.strip())
         args_str = ""
-    kwargs = parse_optimizer_args(args_str)
     key = name.lower()
+    from fizgig.utils import accel
+    if _CATALOG.get(key, (None,))[0] == "bitsandbytes" and accel.is_mps():
+        # it builds on a Mac, then its first step fails: bitsandbytes has no MPS kernel for the 8-bit update
+        logger.warning("[optimizer] %s needs an NVIDIA or AMD card (bitsandbytes' 8-bit state); on a Mac this run "
+                       "trains with AdamW, fp32 state, instead%s", name,
+                       " - Lion's learning rate is ~1/10 of AdamW's, so raise it" if "lion" in key else "")
+        name, key, args_str = "adamw", "adamw", ""
+    kwargs = parse_optimizer_args(args_str)
     _warn_lr(key, lr)
 
     # eps 1e-6, not the library defaults' 1e-8 (matches ai-toolkit, which passes eps=1e-6 to
@@ -508,7 +518,7 @@ def create_optimizer(name: str, params, lr: float, args_str: str = "",
             # Fused AdamW is one CUDA kernel over all 264 factors instead of a Python loop —
             # the "CUDA optimizer" the comparison thread was pointing at. Requires every param
             # on CUDA and floating point, which LoRA factors are.
-            kwargs.setdefault("fused", torch.cuda.is_available())
+            kwargs.setdefault("fused", torch.cuda.is_available() or torch.backends.mps.is_available())   # MPS has it too
             opt = torch.optim.AdamW(params, lr=lr, **kwargs)
         elif key == "automagic3":
             from fizgig.training.automagic3 import Automagic3

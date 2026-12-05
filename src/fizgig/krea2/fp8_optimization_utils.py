@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO)
 
 from fizgig.krea2.device_utils import clean_memory_on_device
+from fizgig.utils import accel
 
 
 def calculate_fp8_maxval(exp_bits=4, mantissa_bits=3, sign_bits=1):
@@ -565,7 +566,7 @@ def example_usage():
     state_dict = test_model.state_dict()
 
     # Apply FP8 optimization to state dict
-    cuda_device = torch.device("cuda")
+    cuda_device = accel.device()
     optimized_state_dict = optimize_state_dict_with_fp8(state_dict, cuda_device, ["single_blocks"], ["2"])
 
     # Apply monkey patching to the model

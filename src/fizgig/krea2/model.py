@@ -41,6 +41,10 @@ class KreaActivationCacheEntry:
 
 
 def rope(pos: Tensor, dim: int, theta: float = 1e4, ntk: float = 1.0) -> Tensor:
+    if pos.device.type == "mps":
+        # MPS has no float64: the table is worked out on the CPU in float64, as on other cards, and only the float32
+        # result goes to the Mac's graphics (it is a few hundred KB)
+        return rope(pos.cpu(), dim, theta, ntk).to(pos.device)
     scale = torch.arange(0, dim, 2, dtype=torch.float64, device=pos.device) / dim
     omega = 1.0 / ((theta * ntk) ** scale)
     out = torch.einsum("...n,d->...nd", pos, omega)

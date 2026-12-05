@@ -20,7 +20,7 @@ def _clean_memory_on_device(device: torch.device):
 
     # device may "cuda" or "cuda:0", so we need to check the type of device
     if device.type == "cuda":
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     if device.type == "xpu":
         torch.xpu.empty_cache()
     if device.type == "mps":
@@ -62,6 +62,7 @@ def swap_weight_devices_no_cuda(device: torch.device, layer_to_cpu: nn.Module, l
 
 
 from fizgig.modules.offloading import block_to  # noqa: E402
+from fizgig.utils import accel
 
 
 def weighs_to_device(layer: nn.Module, device: torch.device):

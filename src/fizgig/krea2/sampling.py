@@ -12,6 +12,7 @@ import torch
 from einops import rearrange, repeat
 from PIL import Image
 from tqdm import tqdm
+from fizgig.utils import accel
 
 
 class SampleAborted(Exception):
@@ -299,6 +300,6 @@ def sample(
                 after_decode()
     pixels = rearrange(pixels * 255.0, "b c h w -> b h w c").cpu().byte().numpy()
     gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    if accel.is_available():
+        accel.empty_cache()
     return [Image.fromarray(pixels[i]) for i in range(len(pixels))]

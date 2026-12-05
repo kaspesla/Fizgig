@@ -88,9 +88,9 @@ def release_memory():
     import gc
     gc.collect()
     try:
-        import torch
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        from fizgig.utils import accel
+        if accel.is_available():
+            accel.empty_cache()
     except ImportError:
         pass
 

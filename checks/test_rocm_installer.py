@@ -8,7 +8,7 @@ import sys
 import pytest
 
 # The installer is a Linux bash script, driven here with fake git / Python executables: run on Linux (CI, a pod)
-pytestmark = pytest.mark.skipif(os.name == "nt", reason="the Linux AMD installer runs on Linux")
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the Linux AMD installer runs on Linux (GNU sed)")
 
 INSTALLER =Path(__file__).resolve().parents[1] / "install_fizgig_rocm.sh"
 REPO = "https://github.com/IxMxAMAR/SageAttention-RDNA4.git"

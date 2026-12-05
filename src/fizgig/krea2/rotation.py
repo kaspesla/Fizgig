@@ -25,6 +25,7 @@ from typing import Dict, Iterable, List, Optional, Sequence
 
 import torch
 import torch.nn as nn
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -565,9 +566,9 @@ class BlockRotator:
             # Hand the freed blocks back before allocating the next window: without this the
             # old window's bf16 tensors sit in the allocator's reserve and the new window
             # OOMs against its own predecessor.
-            if torch.cuda.is_available():
+            if accel.is_available():
                 gc.collect()
-                torch.cuda.empty_cache()
+                accel.empty_cache()
         self._activate_targets(self._targets(spec))
         self.active = spec
         logger.info("[rotation] window -> %s", spec)
@@ -746,7 +747,7 @@ class RotationOffloader:
             self._to(i, self.device if i in self.resident else self.cpu)
         if self.cuda:
             torch.cuda.synchronize(self.device)
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         # Warm the first streamed block so step 0 isn't a stall.
         if idxs:
             self._prefetch_next(idxs[0] if idxs[0] not in self.resident else idxs[0] + 1)

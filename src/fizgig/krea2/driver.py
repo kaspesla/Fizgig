@@ -21,6 +21,7 @@ import torch.nn.functional as F
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
 from fizgig.krea2.generation_attention import configured_generation
+from fizgig.utils import accel
 
 DTYPE = torch.bfloat16
 _BLOCK_MODULES = ("attn.wq", "attn.wk", "attn.wv", "attn.gate", "attn.wo", "mlp.gate", "mlp.up", "mlp.down")
@@ -185,8 +186,8 @@ class Krea2Driver(FamilyDriver):
         del te
         import gc
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def enable_gradient_checkpointing(self, dit, on=True):
         if on:
@@ -370,7 +371,7 @@ class Krea2Driver(FamilyDriver):
     @torch.no_grad()
     def initial_noise(self, seed, width, height):
         width, height = self._grid(width, height)
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        dev = accel.device().type
         g = torch.Generator(device=dev).manual_seed(int(seed))
         return torch.randn(1, 16, height // 8, width // 8, device=dev, dtype=DTYPE, generator=g).float().cpu()
 
@@ -382,8 +383,8 @@ class Krea2Driver(FamilyDriver):
                                         width, height, seed, steps, dit.attn_mode)
         from fizgig.krea2.sampling import prepare, timesteps
         device = next(p for p in dit.parameters() if p.device.type != "meta").device
-        if device.type == "cpu" and torch.cuda.is_available():
-            device = torch.device("cuda")
+        if device.type == "cpu" and accel.is_available():
+            device = accel.device()
         width, height = self._grid(width, height)
         opts = dict(options)
         patch = dit.config.patch
@@ -430,8 +431,8 @@ class Krea2Driver(FamilyDriver):
                 # Leave the failed forward's traceback before retrying, releasing its activations.
                 logging.getLogger(__name__).warning("Krea 2 VAE decode ran out of VRAM; retrying with tiled decoding")
                 vae.clear_cache()
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                if accel.is_available():
+                    accel.empty_cache()
                 vae.enable_tiling()
                 try:
                     pixels = vae.decode_to_pixels(latents)

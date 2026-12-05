@@ -182,6 +182,11 @@ def ready_to_compile(blocks_to_swap: int = 0, fp8_scaled: bool = False, allow_st
                            "is SM %d.%d. Pick INT8 or NF4 Base Precision to compile on this "
                            "card. Training continues uncompiled.", _cc[0], _cc[1])
             return False
+    from fizgig.utils import accel
+    if accel.is_mps():
+        logger.warning("[compile] ignored — Compile Blocks needs an NVIDIA or AMD card (Triton kernels); on a Mac "
+                       "training runs uncompiled")
+        return False
     try:
         import triton  # noqa: F401
     except Exception:

@@ -50,6 +50,7 @@ from fizgig.training.train_utils import LossRecorder, prune_state_dirs, validate
 from fizgig.training.step_log import StepLog, take_request  # noqa: E402
 from fizgig.utils.image import flatten
 from fizgig.utils.upright import open_upright
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -99,8 +100,8 @@ def _save_state(output_dir, output_name, net, optimizer, *, epoch, global_step, 
     if ema is not None:
         torch.save(ema.state_dict(), os.path.join(state_dir, "ema.pt"))
     rng = {"torch": torch.get_rng_state()}
-    if torch.cuda.is_available():
-        rng["cuda"] = torch.cuda.get_rng_state_all()
+    if accel.is_available():
+        rng["cuda"] = accel.get_rng_state_all()
     torch.save(rng, os.path.join(state_dir, "rng.pt"))
     with open(os.path.join(state_dir, "training_state.json"), "w", encoding="utf-8") as f:   # commit marker, last
         json.dump({"epoch": epoch, "global_step": global_step, "architecture": arch_id,
@@ -216,22 +217,22 @@ def _load_state(state_dir, net, optimizer, device, arch, untagged_own=False, dri
     if os.path.exists(rng_path):
         rng = torch.load(rng_path)
         torch.set_rng_state(rng["torch"])
-        if "cuda" in rng and torch.cuda.is_available():
-            torch.cuda.set_rng_state_all(rng["cuda"])
+        if "cuda" in rng and accel.is_available():
+            accel.set_rng_state_all(rng["cuda"])
     return int(meta.get("epoch", 0)), int(meta.get("global_step", 0)), meta
 
 
 def _preview_vram(tag, reset_peak=False):
     """One line of VRAM state at a preview waypoint (the same lines Krea 2 logs, #123)."""
     try:
-        if not torch.cuda.is_available():
+        if not accel.is_available():
             return
         if reset_peak:
-            torch.cuda.reset_peak_memory_stats()
-        a = torch.cuda.memory_allocated() / 1024 ** 3
-        r = torch.cuda.memory_reserved() / 1024 ** 3
-        pk = torch.cuda.max_memory_reserved() / 1024 ** 3
-        f = torch.cuda.mem_get_info()[0] / 1024 ** 3
+            accel.reset_peak_memory_stats()
+        a = accel.memory_allocated() / 1024 ** 3
+        r = accel.memory_reserved() / 1024 ** 3
+        pk = accel.max_memory_reserved() / 1024 ** 3
+        f = accel.mem_get_info()[0] / 1024 ** 3
         logger.info(f"[preview-vram] {tag}: allocated {a:.2f} GB, reserved {r:.2f} GB (peak {pk:.2f} GB), "
                     f"free {f:.2f} GB")
     except Exception:
@@ -246,10 +247,10 @@ def _small_card_previews():
     if ov in ("0", "1"):
         return ov == "1"
     try:
-        if not torch.cuda.is_available():
+        if not accel.is_available():
             return False
         sim = os.environ.get("FIZGIG_SIM_VRAM_GB", "").strip()
-        total = float(sim) if sim else torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1e9
+        total = float(sim) if sim else accel.total_memory() / 1e9
         return total < 20.0
     except Exception:
         return False
@@ -468,7 +469,7 @@ def _encode_override(driver, te_path, prompts, dit, device, parkable=True, refer
     park = tok is None and parkable and quant.free_vram_gb() < te_gb + 2.0
     if park:
         quant.move(dit, "cpu")
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     try:
         if references or ref_pictures:
             te = driver.load_reference_text_encoder(te_path, device)
@@ -796,10 +797,10 @@ def _render_previews(driver, dit, net, vae, encoded, out_dir, epoch, *, output_n
     os.makedirs(out_dir, exist_ok=True)
     ts = datetime.datetime.now().strftime("%Y%m%d%H%M%S")
     device = next(iter(dit.parameters())).device
-    if torch.cuda.is_available():
+    if accel.is_available():
         # the step's activations are freed but still cached (a batch with checkpointing off leaves ~18 GB reserved on
         # SDXL x 8): handed back first, the preview peaks at the larger of training and itself, not their sum
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     _preview_vram("preview start", reset_peak=True)
     paths = []
     was_training = dit.training
@@ -858,7 +859,7 @@ def _render_previews(driver, dit, net, vae, encoded, out_dir, epoch, *, output_n
             done.add("lowmem_park")
             _preview_vram("before decode")
             quant.move(dit, "cpu")
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             _preview_vram("DiT parked for the decode")
         per = len(mults)
         for i in range(len(lats) // per):
@@ -897,7 +898,7 @@ def _render_previews(driver, dit, net, vae, encoded, out_dir, epoch, *, output_n
         if "adapter" in done:
             net.set_enabled(ADAPTER, True)
         dit.train(was_training)
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         _preview_vram("after preview cleanup")
     logger.info(f"[sample] epoch {epoch}: {len(paths)} preview(s) -> {out_dir}")
     return paths
@@ -943,13 +944,13 @@ class _CheckpointPreviews:
             if ema is not None:
                 ema.swap_out()
         rng = torch.get_rng_state()
-        cuda_rng = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+        cuda_rng = accel.get_rng_state_all() if accel.is_available() else None
         token = self.driver.park_for_preview(dit, self.device)
         m = fl = None
         swapped = 0
         try:
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             if self.cached is not None:
                 try:
                     m, fl, swapped = self.cached
@@ -981,11 +982,11 @@ class _CheckpointPreviews:
             del m, fl
             gc.collect()
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             self.driver.unpark_after_preview(dit, self.device, token)
             torch.set_rng_state(rng)
             if cuda_rng is not None:
-                torch.cuda.set_rng_state_all(cuda_rng)
+                accel.set_rng_state_all(cuda_rng)
             try:
                 os.remove(self._lora_file)
             except OSError:
@@ -1032,7 +1033,7 @@ class _FineTune:
             except Exception:
                 pass
         n_blocks = self.be.cycle_len()
-        logger.info(f"[finetune] planning with {torch.cuda.memory_allocated() / 1e9:.2f} GB allocated, "
+        logger.info(f"[finetune] planning with {accel.memory_allocated() / 1e9:.2f} GB allocated, "
                     f"{plannable_free_vram():.2f} GB free")
         if batch_gb:                   # Batch size: the pictures past the first, planned off the free memory
             logger.info(f"[finetune] {batch_gb:.1f} GB kept for the batch's pictures past the first")
@@ -1105,9 +1106,9 @@ class _FineTune:
         if self.fused is not None:
             self.fused.detach()
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         n = self.be.rotate(want)
-        torch.cuda.reset_peak_memory_stats()
+        accel.reset_peak_memory_stats()
         params = self.be.trainable_params()
         logger.info(f"[finetune] epoch {epoch + 1 + self.epochs_done}: window {self.sched.window_at(epoch) + 1}/"
                     f"{self.sched.n_windows} {want} - "
@@ -1125,7 +1126,7 @@ class _FineTune:
         gc.collect()
         self.be.park()
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
 
     def save(self, path, epoch):
         n_ep = epoch + self.epochs_done
@@ -1156,8 +1157,8 @@ def _test_vram_cap(device):
 
 
 def _apply_test_vram_cap(gb, at):
-    total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory
-    torch.cuda.empty_cache()                 # the cached blocks go, so the cap bites on the next allocations
+    total = accel.total_memory()
+    accel.empty_cache()                 # the cached blocks go, so the cap bites on the next allocations
     torch.cuda.set_per_process_memory_fraction(max(0.01, min(1.0, gb * 1024 ** 3 / total)))
     logger.warning(f"[test] VRAM capped at {gb:g} GB from step {at} (FIZGIG_TEST_VRAM_CAP_GB) - a test setting")
 
@@ -1262,7 +1263,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
     elif lowmem:
         logger.info("[preview] card under 20 GB: the DiT parks on CPU for the decode. FIZGIG_PREVIEW_LOWMEM=0 turns "
                     "this off.")
-    device = torch.device("cuda")
+    device = accel.device()
     quant.apply_vram_cap()          # FIZGIG_SIM_VRAM_GB: behave like a smaller card
     torch.manual_seed(seed)
     os.makedirs(output_dir, exist_ok=True)
@@ -2053,7 +2054,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
         if was_training:
             dit.train()
         group.latents = bank
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         logger.info("[slider] %d practice images rendered at %dx%d", len(bank), slider_bank_res, slider_bank_res)
 
     if slider_prompts:
@@ -2245,7 +2246,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
                             if torch.is_tensor(v) and v.is_cuda:
                                 st[k] = v.to("cpu")
                                 parked.append((st, k))
-                    torch.cuda.empty_cache()
+                    accel.empty_cache()
                 render_bank()
             # the previews followed the old base (and its first anchor): they follow the new ones
             if prompts[0] and sample_prompts == [str(slider_prompts[0])] + list(slider_anchors[:1]):
@@ -2397,7 +2398,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
                             st[k] = v.to("cpu")
                             parked.append((st, k))
                 if parked:
-                    torch.cuda.empty_cache()
+                    accel.empty_cache()
                     logger.info(f"[preview] {len(parked)} optimizer tensors parked on CPU for the preview")
             _previews(epoch)
         except Exception as exc:
@@ -2405,7 +2406,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
             logger.warning(f"[previews] the epoch {epoch} preview failed ({type(exc).__name__}: {str(exc)[:200]}) - "
                            f"previews are off for the rest of this run; training continues", exc_info=True)
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         finally:
             for st, k in parked:            # the next training step needs it back, whatever happened
                 st[k] = st[k].to(device)
@@ -3288,7 +3289,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
         if between[0] is not None:          # the last epoch's end work (saves, checks, previews, the next epoch's
             progress.start_t += time.time() - between[0]   # set-up) out of the bar's s/it: training speed only
             between[0] = None
-        torch.cuda.reset_peak_memory_stats()
+        accel.reset_peak_memory_stats()
         t0 = time.time()
         _theirs = (_share_split(seed, epoch + 1, _share_keys, share_now[0]["frac"]) if share_now[0] is not None
                    else None)                       # the helper's images this epoch (both sides draw the same)
@@ -3470,7 +3471,7 @@ def train_family(family, dit_path, dataset_config, output_dir, output_name, *, n
                     f"lr={_step_rate():.3e}  "
                     + (f"({automagic4_detail(optimizer)})  " if automagic4_detail(optimizer) else "")
                     + (f"({group_rates(optimizer)})  " if optimizer is not None and group_rates(optimizer) else "") +
-                    f"peak VRAM {torch.cuda.max_memory_reserved() / 1024 ** 3:.1f} GB")
+                    f"peak VRAM {accel.max_memory_reserved() / 1024 ** 3:.1f} GB")
         steplog.flush()
         if share_worker and epoch + 1 < int((share_now[0].get("epochs") or [share_now[0]["epoch"]])[-1]):
             continue                         # a round of several epochs: the LoRA goes back after its last

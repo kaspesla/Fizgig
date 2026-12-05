@@ -85,6 +85,7 @@ def has_host_c_compiler(platform: Optional[str] = None) -> bool:
 class Capabilities:
     has_cuda: bool = False
     is_rocm: bool = False
+    is_mps: bool = False        # Apple Silicon: the card shares the Mac's memory; none of the CUDA kernels below
     device_name: str = "cpu"
     sm: tuple = (0, 0)
     vram_gb: float = 0.0        # card total, as reported
@@ -98,6 +99,9 @@ class Capabilities:
     notes: list = field(default_factory=list)
 
     def summary(self) -> str:
+        if self.is_mps:
+            return (f"{self.device_name}, {self.vram_free_gb:.1f} GB free of {self.vram_gb:.0f} GB (shared with the "
+                    f"Mac) — MPS · fp8 no · int8 no · nf4 no")
         if not self.has_cuda:
             return "no GPU device"
         backend = "ROCm" if self.is_rocm else "CUDA"
@@ -153,6 +157,14 @@ def detect() -> Capabilities:
         return caps
 
     if not torch.cuda.is_available():
+        from fizgig.utils import accel
+        if accel.is_mps():
+            caps.is_mps = True
+            caps.device_name = accel.device_name()
+            free_b, total_b = accel.mem_get_info()
+            caps.vram_gb, caps.vram_free_gb = total_b / 1024 ** 3, free_b / 1024 ** 3
+            caps.notes.append("Apple Silicon (MPS): no fp8 / int8 matmul, NF4 or torch.compile")
+            return caps
         caps.notes.append("GPU unavailable")
         return caps
 
@@ -708,6 +720,8 @@ def compile_blocker(blocks_to_swap: int, caps: Optional[Capabilities] = None) ->
     """Why Auto must not compile on this machine / run (ROCm, block swap, no or mismatched triton, no host C
     compiler), or None. Shared by Krea 2's rule (should_compile) and the generic family rule."""
     caps = caps or detect()
+    if caps.is_mps:
+        return "a Mac (MPS) — torch.compile needs Triton, which is NVIDIA / AMD only"
     if caps.is_rocm:
         return ("ROCm/HIP PyTorch build — Auto leaves torch.compile off "
                 "(recompiles per bucket shape on HIP; set Compile Blocks to On to override)")

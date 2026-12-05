@@ -27,6 +27,7 @@ from fizgig.families.lora import FamilyLoRA  # noqa: E402
 from fizgig.families.registry import get as get_family  # noqa: E402
 from fizgig.families.train import (CONTEXT, LOOK, SPEED, TRAINABLE_PREVIEW, _encode_override,  # noqa: E402
                                    _render_previews, _small_card_previews)
+from fizgig.utils import accel
 
 logger = logging.getLogger("fizgig.preview_worker")
 
@@ -82,7 +83,7 @@ class Worker:
             raise RuntimeError(f"Fizgig here doesn't know the model family {setup['family']!r}")
         self.driver = self.desc.load_driver()
         self.driver.set_options(dict(setup.get("options") or {}))
-        self.device = torch.device("cuda")
+        self.device = accel.device()
         paths = setup["paths"]
         self.te_path = paths["text_encoder"]
         self.ck = setup.get("checkpoint") or None

@@ -38,6 +38,7 @@ from transformers import (
 )
 
 from fizgig.krea2.safetensors_utils import load_split_weights
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -216,9 +217,9 @@ def _qwen3_vl_config(model_path: str) -> dict:
 def _gpu_room_gb(device) -> float:
     try:
         d = torch.device(device)
-        if d.type != "cuda" or not torch.cuda.is_available():
+        if not accel.is_gpu(d) or not accel.is_available():
             return float("inf")
-        return torch.cuda.mem_get_info(d)[0] / 2 ** 30
+        return accel.mem_get_info(d)[0] / 2 ** 30
     except Exception:
         return float("inf")
 
@@ -226,9 +227,9 @@ def _gpu_room_gb(device) -> float:
 def _gpu_total_gb(device) -> float:
     try:
         d = torch.device(device)
-        if d.type != "cuda" or not torch.cuda.is_available():
+        if not accel.is_gpu(d) or not accel.is_available():
             return float("inf")
-        return torch.cuda.mem_get_info(d)[1] / 2 ** 30
+        return accel.mem_get_info(d)[1] / 2 ** 30
     except Exception:
         return float("inf")
 
@@ -447,7 +448,7 @@ def generate_caption(conditioner: "Qwen3VLConditioner", image_path, *,
     inputs = proc(text=[prompt], images=ims, return_tensors="pt").to(conditioner.qwen.device)
 
     cpu_state = torch.random.get_rng_state()
-    cuda_states = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+    cuda_states = accel.get_rng_state_all() if accel.is_available() else None
     try:
         torch.manual_seed(seed if seed is not None else _random.randint(1, 2**31 - 1))
         with torch.no_grad():
@@ -456,7 +457,7 @@ def generate_caption(conditioner: "Qwen3VLConditioner", image_path, *,
     finally:
         torch.random.set_rng_state(cpu_state)
         if cuda_states is not None:
-            torch.cuda.set_rng_state_all(cuda_states)
+            accel.set_rng_state_all(cuda_states)
     text = proc.batch_decode(out[:, inputs["input_ids"].shape[1]:], skip_special_tokens=True)[0]
     return _strip_caption_preamble(" ".join(text.split()).strip())
 

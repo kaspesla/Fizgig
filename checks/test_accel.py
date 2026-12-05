@@ -1,0 +1,91 @@
+"""fizgig.utils.accel: the one place Fizgig asks the graphics card things, NVIDIA, AMD or Apple Silicon."""
+import os
+import sys
+
+import pytest
+import torch
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src"))
+
+from fizgig.utils import accel  # noqa: E402
+
+
+@pytest.fixture
+def as_backend(monkeypatch):
+    """Pretend the machine has the given backend (the lru_cache'd probe is swapped out, then restored)."""
+    def _set(name):
+        monkeypatch.setattr(accel, "backend", lambda: name)
+    yield _set
+
+
+@pytest.mark.real_accel
+def test_backend_is_one_of_three():
+    assert accel.backend() in ("cuda", "mps", "cpu")
+    assert accel.is_available() == (accel.backend() != "cpu")
+
+
+def test_cpu_machine_answers_without_a_card(as_backend):
+    as_backend("cpu")
+    assert accel.device() == torch.device("cpu")
+    assert accel.mem_get_info() == (0, 0)
+    assert accel.total_memory() == 0
+    assert accel.get_rng_state_all() is None
+    accel.set_rng_state_all(None)
+    accel.empty_cache()
+    accel.synchronize()
+    assert not any((accel.supports_streams(), accel.supports_bitsandbytes(), accel.supports_compile(),
+                    accel.supports_fp8_compute(), accel.needs_block_swap()))
+    with accel.stream(object()):
+        pass
+
+
+def test_mac_turns_off_every_cuda_only_path(as_backend):
+    as_backend("mps")
+    assert accel.device() == torch.device("mps")
+    assert accel.device(3) == torch.device("mps")     # an index means nothing on a Mac
+    assert not any((accel.supports_streams(), accel.supports_bitsandbytes(), accel.supports_compile(),
+                    accel.supports_fp8_compute(), accel.needs_block_swap()))
+
+
+def test_cuda_keeps_every_path(as_backend):
+    as_backend("cuda")
+    assert accel.device() == torch.device("cuda")
+    assert accel.device(1) == torch.device("cuda", 1)
+    assert all((accel.supports_streams(), accel.supports_bitsandbytes(), accel.supports_compile(),
+                accel.supports_fp8_compute(), accel.needs_block_swap()))
+
+
+def test_is_gpu():
+    assert accel.is_gpu("cuda:0") and accel.is_gpu("mps") and accel.is_gpu(torch.device("cuda"))
+    assert not accel.is_gpu("cpu") and not accel.is_gpu(None)
+
+
+def test_out_of_memory_is_what_cuda_raises():
+    assert accel.OutOfMemoryError is torch.cuda.OutOfMemoryError
+
+
+@pytest.mark.real_accel
+@pytest.mark.skipif(not (torch.backends.mps.is_available() and not torch.cuda.is_available()), reason="needs a Mac")
+def test_mac_memory_and_rng_are_real():
+    free, total = accel.mem_get_info()
+    assert 0 < free <= total == accel.total_memory()
+    x = torch.ones(1024, 1024, device="mps")
+    assert accel.memory_allocated() >= x.numel() * 4
+    s = accel.get_rng_state_all()
+    a = torch.rand(4, device="mps")
+    accel.set_rng_state_all(s)
+    assert torch.equal(a, torch.rand(4, device="mps"))
+    accel.synchronize()
+    accel.empty_cache()
+
+
+def test_mac_plan_is_bf16_without_swap(as_backend):
+    from fizgig.families import quant
+    from fizgig.families.registry import get
+    as_backend("mps")
+    krea2 = get("krea2")
+    assert quant.plan(krea2, None, free_gb=40.0) == ("bf16", 0, "a Mac: bf16, no block swap (memory is shared), "
+                                                               "40.0 GB free")
+    assert quant.plan(krea2, None, "int8", 12, free_gb=40.0)[:2] == ("int8", 0)
+    with pytest.raises(ValueError, match="NF4"):
+        quant.plan(krea2, None, "nf4", free_gb=40.0)

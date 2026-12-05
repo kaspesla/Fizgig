@@ -29,6 +29,7 @@ from fizgig.dataset.config import (BlueprintGenerator, ConfigSanitizer,  # noqa:
                                    generate_dataset_group_by_blueprint, load_user_config)
 from fizgig.dataset.image_dataset import dtype_to_str, source_stamp  # noqa: E402
 from fizgig.families.registry import get  # noqa: E402
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +42,7 @@ def release_between_pictures():
     picture. Windows then spills it to shared memory until the PC stalls. The latents are unchanged; NVIDIA keeps its
     cache as before."""
     if getattr(torch.version, "hip", None) and torch.cuda.is_available():
-        torch.cuda.empty_cache()
+        accel.empty_cache()
 logging.basicConfig(level=logging.INFO)
 FORMAT_VERSION = "1.0.0"
 
@@ -183,7 +184,7 @@ def main():
     if desc is None or not desc.training_ready:
         raise SystemExit(f"unknown or untrainable family {args.family!r}")
     driver = desc.load_driver()
-    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    device = torch.device(args.device or accel.device())
     blueprint = BlueprintGenerator(ConfigSanitizer()).generate(load_user_config(args.dataset_config), args,
                                                                architecture=desc.arch_id)
     datasets = generate_dataset_group_by_blueprint(blueprint.dataset_group).datasets

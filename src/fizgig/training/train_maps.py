@@ -28,6 +28,7 @@ import time
 
 import torch
 import torch.nn.functional as F
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -258,8 +259,8 @@ class TrainingMaps:
             logger.warning("[maps] the training maps failed this epoch, so they're off for the rest of this run. "
                            f"Training carries on. ({type(e).__name__}: {str(e)[:200]})")
             logger.debug("[maps] error:", exc_info=True)
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
             return
         with open(os.path.join(self.dir, "maps.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"epoch": int(epoch), "maps": out}) + "\n")
@@ -267,7 +268,7 @@ class TrainingMaps:
 
     def _run(self, driver, dit, net, device, *, swapped, ema, epoch):
         cpu_rng = torch.get_rng_state()
-        cuda_rng = torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None
+        cuda_rng = accel.get_rng_state_all() if accel.is_available() else None
         modes = [(m, m.training) for m in (dit, net) if isinstance(m, torch.nn.Module)]
         streaming = swapped_ema = False
         out = {}
@@ -330,5 +331,5 @@ class TrainingMaps:
                 driver.block_swap_mode(dit, inference=False)
             torch.set_rng_state(cpu_rng)
             if cuda_rng is not None:
-                torch.cuda.set_rng_state_all(cuda_rng)
+                accel.set_rng_state_all(cuda_rng)
         return out

@@ -1,5 +1,6 @@
 from typing import Optional, Union
 import torch
+from fizgig.utils import accel
 
 
 def clean_memory_on_device(device: Optional[Union[str, torch.device]]):
@@ -8,7 +9,7 @@ def clean_memory_on_device(device: Optional[Union[str, torch.device]]):
     if isinstance(device, str):
         device = torch.device(device)
     if device.type == "cuda":
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     elif device.type == "cpu":
         pass
     elif device.type == "mps":  # not tested

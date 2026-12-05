@@ -9,6 +9,7 @@ import torch
 from fizgig.families import quant
 from fizgig.families.workbench import WorkbenchEngine, _free_vram_gb
 from fizgig.krea2.safetensors_utils import release_mapped_pages
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 GIB = 1024 ** 3
@@ -93,7 +94,7 @@ class Krea2WorkbenchEngine(WorkbenchEngine):
             release_mapped_pages(masters.values())
             gc.collect()
             if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+                accel.empty_cache()
         elif self.swapped:
             self.dit.move_to_device_except_swap_blocks(torch.device(where))
             self.driver.block_swap_mode(self.dit, inference=True)
@@ -115,7 +116,7 @@ class Krea2WorkbenchEngine(WorkbenchEngine):
     def _finish_decode(self):
         # Keep the DiT parked between images; the next render restores its streaming layout.
         if self._small_rocm():
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         else:
             super()._finish_decode()
 
@@ -142,18 +143,18 @@ class Krea2WorkbenchEngine(WorkbenchEngine):
             if rocm and torch.cuda.is_available():
                 if device.index is None:
                     device = torch.device("cuda", torch.cuda.current_device())
-                torch.cuda.empty_cache()
+                accel.empty_cache()
                 previous_fraction = torch.cuda.get_per_process_memory_fraction(device)
-                free, total = torch.cuda.mem_get_info(device)
+                free, total = accel.mem_get_info(device)
                 # Respect other processes' allocations without reserving additional desktop VRAM.
-                available = free + torch.cuda.memory_reserved(device)
+                available = free + accel.memory_reserved(device)
                 if available <= 0:
                     raise torch.OutOfMemoryError("Krea 2 has no available GPU memory")
                 fraction = min(previous_fraction, available / total)
                 torch.cuda.set_per_process_memory_fraction(fraction, device)
                 allocator_limit = fraction * total
             if getattr(self, "_auto_swap", False):
-                torch.cuda.empty_cache()
+                accel.empty_cache()
                 sizes = [sum(w.numel() * w.element_size() for w in _block_weights(b)) for b in self.dit.blocks]
                 resident = sum(w.numel() * w.element_size() for b in self.dit.blocks
                                for w in _block_weights(b) if w.device.type == "cuda")
@@ -168,7 +169,7 @@ class Krea2WorkbenchEngine(WorkbenchEngine):
                 reserve += self._reserve_extra
                 free = _free_vram_gb() * GIB
                 if allocator_limit is not None:
-                    free = min(free, max(0, allocator_limit - torch.cuda.memory_reserved(device)))
+                    free = min(free, max(0, allocator_limit - accel.memory_reserved(device)))
                 budget = int(free) + resident - reserve - pending
                 cap = self.driver.max_blocks_to_swap(self.dit)
                 count = cap
