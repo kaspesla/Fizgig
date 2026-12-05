@@ -18,6 +18,7 @@ from accelerate import init_empty_weights
 from tqdm import tqdm
 
 from fizgig.training.metadata import ARCHITECTURE_KLEIN_9B, ARCHITECTURE_KLEIN_9B_FULL
+from fizgig.utils import accel
 from fizgig.utils.device import synchronize_device
 from fizgig.utils.safetensors import (
     MemoryEfficientSafeOpen,
@@ -331,8 +332,8 @@ def load_dit(
         model.to(device)  # move the remaining (non-quantized) bf16 modules to GPU
         import gc as _gc
         _gc.collect()
-        if device.type == "cuda":
-            torch.cuda.empty_cache()
+        if accel.is_gpu(device):
+            accel.empty_cache()
         logger.info(f"NF4 4-bit base active: {n_q} Linears quantized; DiT resident on {device}.")
     return model
 

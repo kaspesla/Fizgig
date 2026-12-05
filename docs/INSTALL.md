@@ -131,10 +131,10 @@ Linux ROCm cache scripts import `fizgig.rocm.cache_exit` only when `FIZGIG_GPU_B
 
 ### macOS (Apple Silicon — experimental)
 
-Krea 2 trains on an Apple Silicon Mac's graphics (PyTorch's MPS); the other models are being brought over one at a time. The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
+Krea 2 trains on an Apple Silicon Mac's graphics (PyTorch's MPS), and Klein 9B's code is ready for it (not yet tried on a real run); the other models are being brought over one at a time. The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
 
 - **Memory is shared** with the rest of the Mac, so there is no block swap. Fizgig counts what Metal lets one app use (about three quarters of the RAM) less what other apps hold right now. Krea 2 at bf16 took about 28 GB at 512 px on an M3 Max (128 GB).
-- **Auto picks bf16.** NF4 needs bitsandbytes' CUDA kernels and is refused. int8 runs, but about 10× slower than bf16, so it is only used when you pick it.
+- **Auto picks bf16** (Klein: your Base file as it is; BFL's fp8 file is turned into bf16 layer by layer as it runs). NF4 needs bitsandbytes' CUDA kernels and is refused. int8 runs, but about 10× slower than bf16, so it is only used when you pick it.
 - **8-bit optimizers** (AdamW8bit and the rest of bitsandbytes') train as AdamW with fp32 state instead, and the log says so. **Compile Blocks** stays off (Triton is NVIDIA / AMD only).
 - Krea 2 measured 10.8 s a step at 512 px on an M3 Max.
 

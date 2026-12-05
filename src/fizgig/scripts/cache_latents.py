@@ -17,6 +17,7 @@ from tqdm import tqdm
 # Ensure fizgig package is importable
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from fizgig.utils import accel
 from fizgig.dataset.config import BlueprintGenerator, ConfigSanitizer, generate_dataset_group_by_blueprint, load_user_config
 from fizgig.dataset.image_dataset import ItemInfo, save_latent_cache
 from fizgig.klein.model_utils import KLEIN_MODEL_INFO, load_vae, add_model_version_args
@@ -169,7 +170,7 @@ def setup_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dataset_config", type=str, required=True, help="Path to dataset config .toml file")
     parser.add_argument("--vae", type=str, required=True, help="Path to AE/VAE checkpoint")
     parser.add_argument("--vae_dtype", type=str, default=None, help="VAE dtype (float32, bfloat16, float16)")
-    parser.add_argument("--device", type=str, default=None, help="Device (default: cuda if available)")
+    parser.add_argument("--device", type=str, default=None, help="Device (default: the graphics card if there is one)")
     parser.add_argument("--batch_size", type=int, default=None, help="Batch size for encoding")
     parser.add_argument("--num_workers", type=int, default=None, help="Number of workers")
     parser.add_argument("--skip_existing", action="store_true", help="Skip existing cache files")
@@ -183,7 +184,7 @@ def main():
     args = parser.parse_args()
     model_info = KLEIN_MODEL_INFO[args.model_version]
 
-    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = args.device or accel.device().type
     device = torch.device(device)
 
     # Load dataset

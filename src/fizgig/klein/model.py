@@ -1086,6 +1086,8 @@ def attention(qkv_list: list[Tensor], pe: Tensor, attn_params: AttentionParams) 
 
 def rope(pos: Tensor, dim: int, theta: int) -> Tensor:
     assert dim % 2 == 0
+    if pos.device.type == "mps":   # MPS has no float64: work it out on the CPU, as precise as on NVIDIA
+        return rope(pos.cpu(), dim, theta).to(pos.device)
     scale = torch.arange(0, dim, 2, dtype=torch.float64, device=pos.device) / dim
     omega = 1.0 / (theta**scale)
     out = torch.einsum("...n,d->...nd", pos, omega)

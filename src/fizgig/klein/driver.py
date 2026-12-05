@@ -19,6 +19,7 @@ import torch
 import torch.nn.functional as F
 from einops import rearrange
 
+from fizgig.utils import accel
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
 
 DTYPE = torch.bfloat16
@@ -99,8 +100,7 @@ class KleinDriver(FamilyDriver):
         del te
         import gc
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        accel.empty_cache()
 
     def compile_blocks(self, dit, boundary="inside", blocks_to_swap=0):
         """Both block lists through the shared compile (families/compile.py). Klein's blocks checkpoint themselves;
@@ -294,7 +294,7 @@ class KleinDriver(FamilyDriver):
     @torch.no_grad()
     def initial_noise(self, seed, width, height):
         width, height = self._grid(width, height)
-        dev = "cuda" if torch.cuda.is_available() else "cpu"
+        dev = accel.device().type
         g = torch.Generator(device=dev).manual_seed(int(seed))
         return torch.randn((1, 128, height // 16, width // 16), generator=g, device=dev, dtype=DTYPE).float().cpu()
 
@@ -311,8 +311,8 @@ class KleinDriver(FamilyDriver):
         from fizgig.klein.model_utils import get_schedule, get_simple_euler_schedule
         from fizgig.klein.position import prc_img, prc_txt, scatter_ids
         device = next(p for p in dit.parameters() if p.device.type != "meta").device
-        if device.type == "cpu" and torch.cuda.is_available():
-            device = torch.device("cuda")
+        if device.type == "cpu" and accel.is_available():
+            device = accel.device()
         width, height = self._grid(width, height)
         opts = dict(options)
         lat = (noise if noise is not None else self.initial_noise(seed, width, height)).to(device, DTYPE)
@@ -364,8 +364,9 @@ class KleinDriver(FamilyDriver):
     # ---- Distilled training previews: the old trainer's model handoff (training/trainer.py sample_images) ----------
     def park_for_preview(self, dit, device):
         """Max block swap on the training DiT so the Distilled fits beside it: 6 double + 22 single, per type (the
-        ratio split stops at 24). An NF4 base cannot swap and is small - left as it is (token None)."""
-        if getattr(dit, "_nf4_quantized", False):
+        ratio split stops at 24). An NF4 base cannot swap and is small - left as it is (token None); so is any base on a
+        Mac, where the card's memory is the Mac's and swapping frees nothing."""
+        if getattr(dit, "_nf4_quantized", False) or not accel.needs_block_swap():
             return None
         orig = int(dit.blocks_to_swap or 0)
         nd, ns = dit.num_double_blocks - 2, dit.num_single_blocks - 2
