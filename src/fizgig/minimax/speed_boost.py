@@ -20,6 +20,8 @@ import torch
 
 def _dct(n, device):
     """Orthonormal DCT-II matrix: coefficients = D @ signal, signal = D.T @ coefficients."""
+    if torch.device(device).type == "mps":    # MPS has no float64: built on the CPU, the same numbers
+        return _dct(n, "cpu").to(device)
     k = torch.arange(n, dtype=torch.float64, device=device).unsqueeze(1)
     i = torch.arange(n, dtype=torch.float64, device=device).unsqueeze(0)
     d = torch.cos(math.pi * (2 * i + 1) * k / (2 * n)) * math.sqrt(2.0 / n)

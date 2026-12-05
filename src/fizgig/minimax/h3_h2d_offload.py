@@ -36,6 +36,7 @@ from __future__ import annotations
 import logging
 
 import torch
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -316,7 +317,7 @@ class H3Int8H2DOffloader:
         self.copy_done.clear()
         self.ring_flat = None
         self.ring_views = None
-        torch.cuda.empty_cache()
+        accel.empty_cache()
 
     def unbind_to_cpu(self):
         """Point every managed module back at its pinned CPU master, changing nothing else.

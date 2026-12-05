@@ -18,6 +18,7 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from fizgig.utils import accel
 from fizgig.dataset.config import (
     BlueprintGenerator,
     ConfigSanitizer,
@@ -36,7 +37,7 @@ def setup_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Cache Qwen3-VL-32B text-encoder states for MiniMax H3 training")
     parser.add_argument("--dataset_config", type=str, required=True, help="Path to dataset config .toml file")
     parser.add_argument("--text_encoder", type=str, required=True, help="Path to the bf16 Qwen3-VL-32B safetensors")
-    parser.add_argument("--device", type=str, default=None, help="Device (default: cuda if available)")
+    parser.add_argument("--device", type=str, default=None, help="Device (default: the graphics card if there is one)")
     parser.add_argument("--batch_size", type=int, default=16,
                         help="Captions per text-encoder forward. The nvfp4-resident encoder "
                              "dequantizes 351 weights per FORWARD, so this is the dial that "
@@ -247,7 +248,7 @@ def main():
     from fizgig.utils.device import apply_sim_vram_cap
     apply_sim_vram_cap()          # FIZGIG_SIM_VRAM_GB: behave like a smaller card
     args = setup_parser().parse_args()
-    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    device = torch.device(args.device or accel.device())
 
     blueprint_gen = BlueprintGenerator(ConfigSanitizer())
     logger.info(f"Loading dataset config from {args.dataset_config}")
@@ -278,8 +279,8 @@ def cache_text(args, datasets, device):
         # card nearly a GB can sit reserved-but-unallocated while the allocation fails
         # (surfaced by the 16 GB simulator: 13.91 GiB allocated + 931 MiB fragmented at a
         # 14.83 GiB budget). Same phase-boundary empty_cache doctrine the Repair Studio uses.
-        if args.batch_size <= 2 and torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if args.batch_size <= 2:
+            accel.empty_cache()
         encode_and_save_text(encoder, batch, args.batch_size)
 
     process_batches(args, datasets, all_files, all_paths, _encode)

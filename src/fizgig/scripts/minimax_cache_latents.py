@@ -13,6 +13,7 @@ from safetensors import safe_open
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from fizgig.utils import accel
 from fizgig.dataset.config import (
     BlueprintGenerator,
     ConfigSanitizer,
@@ -39,7 +40,7 @@ def setup_parser() -> argparse.ArgumentParser:
                              "training target instead of silence; unset, clips train video "
                              "only) and REQUIRED by voice recordings (.wav/.mp3/.flac/.m4a), "
                              "which are nothing but their audio.")
-    parser.add_argument("--device", type=str, default=None, help="Device (default: cuda if available)")
+    parser.add_argument("--device", type=str, default=None, help="Device (default: the graphics card if there is one)")
     parser.add_argument("--batch_size", type=int, default=None, help="Batch size for encoding")
     parser.add_argument("--num_workers", type=int, default=None, help="Number of workers")
     parser.add_argument("--skip_existing", action="store_true", help="Skip existing cache files")
@@ -65,7 +66,7 @@ def main():
     from fizgig.utils.device import apply_sim_vram_cap
     apply_sim_vram_cap()          # FIZGIG_SIM_VRAM_GB: behave like a smaller card
     args = setup_parser().parse_args()
-    device = torch.device(args.device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    device = torch.device(args.device or accel.device())
 
     blueprint_gen = BlueprintGenerator(ConfigSanitizer())
     logger.info(f"Loading dataset config from {args.dataset_config}")

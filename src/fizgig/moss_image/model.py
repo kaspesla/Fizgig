@@ -246,10 +246,7 @@ class MOSSImageDiT(nn.Module):
         times = torch.as_tensor(timestep, device=hidden_states.device, dtype=torch.float32).reshape(-1)
         times = times.expand(batch)
         # the reference computes the sinusoid in float64 and feeds float32 into its MLP
-        half = self.freq_dim // 2
-        freq = 10000 ** (-torch.arange(half, device=times.device, dtype=torch.float64) / half)
-        phase = times.double()[:, None] * freq
-        embedding = torch.cat((phase.cos(), phase.sin()), -1).float()
+        embedding = _time_sinusoid(times, self.freq_dim // 2)
         time = self.time_embedding(embedding.to(self._io_dtype(self.time_embedding[0]))).float()
         mod = self.shared_block_modulation(time.to(self._io_dtype(self.shared_block_modulation))).view(batch, 6, -1)
         head = self.video_head_modulation(time.to(self._io_dtype(self.video_head_modulation))).view(batch, 2, -1)
@@ -302,10 +299,7 @@ class MOSSImageDiT(nn.Module):
         mask = encoder_attention_mask.to(dev).bool()
         L = encoder_hidden_states.shape[1]
         times = torch.as_tensor(timestep, device=dev, dtype=torch.float32).reshape(-1).expand(batch)
-        half = self.freq_dim // 2
-        freq = 10000 ** (-torch.arange(half, device=dev, dtype=torch.float64) / half)
-        phase = times.double()[:, None] * freq
-        embedding = torch.cat((phase.cos(), phase.sin()), -1).float()
+        embedding = _time_sinusoid(times, self.freq_dim // 2)
         time = self.time_embedding(embedding.to(self._io_dtype(self.time_embedding[0]))).float()
         mod = self.shared_block_modulation(time.to(self._io_dtype(self.shared_block_modulation))).view(batch, 6, -1)
         head = self.video_head_modulation(time.to(self._io_dtype(self.video_head_modulation))).view(batch, 2, -1)
@@ -400,6 +394,16 @@ def read_state_dict(path, dtype=torch.bfloat16, plain=False) -> dict:
         else:
             out[k] = v
     return {k: v.to(dtype) if v.is_floating_point() else v for k, v in out.items()}
+
+
+def _time_sinusoid(times, half):
+    """The timestep sinusoid, [B, 2 * half] float32, worked out in float64 as the reference does; on a Mac (MPS has no
+    float64) on the CPU, so the numbers are the same."""
+    if times.device.type == "mps":
+        return _time_sinusoid(times.cpu(), half).to(times.device)
+    freq = 10000 ** (-torch.arange(half, device=times.device, dtype=torch.float64) / half)
+    phase = times.double()[:, None] * freq
+    return torch.cat((phase.cos(), phase.sin()), -1).float()
 
 
 def load_moss_dit(path, device="cuda", dtype=torch.bfloat16, config=None, plain=False) -> MOSSImageDiT:

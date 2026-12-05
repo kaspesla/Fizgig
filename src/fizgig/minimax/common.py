@@ -12,6 +12,7 @@ import os
 
 import torch
 import torch.nn.functional as F
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +104,7 @@ def park_dit_partial(dit, need_gb=None):
         dit._park_arena = arena
     freed = 0.0
     target = float("inf") if need_gb is None else max(0.0, float(need_gb)) * 1e9
-    _alloc0 = torch.cuda.memory_allocated() if torch.cuda.is_available() else 0
+    _alloc0 = accel.memory_allocated() if torch.cuda.is_available() else 0
 
     # Under H2D swap, the swapped blocks' qdata/wscale LOOK cuda-resident to the walk below
     # (they point at ring staging views), and evicting one view resize_(0)s the whole shared
@@ -163,8 +164,8 @@ def park_dit_partial(dit, need_gb=None):
     # census the stale tensors (they are module-orphans now) and name their holders.
     if torch.cuda.is_available() and freed > 1e9:
         gc.collect()
-        torch.cuda.empty_cache()
-        _dropped = _alloc0 - torch.cuda.memory_allocated()
+        accel.empty_cache()
+        _dropped = _alloc0 - accel.memory_allocated()
         if _dropped < freed * 0.5:
             logger.warning(f"[park] evicted {freed/1e9:.2f} GB of weights but allocated only "
                            f"fell {max(_dropped, 0)/1e9:.2f} GB — something still references "
@@ -901,7 +902,7 @@ def cap_preview_res_small_card(w, h):
     sample override every time it's read — the override box must not be a way around the
     cap. Returns (w, h[, changed])-style: the clamped pair. H3-only by construction."""
     try:
-        if torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1e9 >= 20.0:
+        if accel.total_memory() / 1e9 >= 20.0:
             return w, h
     except Exception:
         return w, h

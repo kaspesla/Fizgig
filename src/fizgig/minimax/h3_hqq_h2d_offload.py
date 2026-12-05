@@ -26,6 +26,7 @@ import logging
 import torch
 
 from .hqq4 import HQQ4bitLinear
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -258,7 +259,7 @@ class H3HQQH2DOffloader:
         self.unbind_to_cpu()
         if self.gpu_data is not None:
             self.gpu_data = [None] * self.ring_size
-        torch.cuda.empty_cache()
+        accel.empty_cache()
 
     def __del__(self):
         for handle in getattr(self, "remove_handles", []):

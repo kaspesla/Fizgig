@@ -25,6 +25,7 @@ import torch.nn.functional as F
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
 from fizgig.moss_image import sampling as S
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -69,8 +70,9 @@ class MOSSImageDriver(FamilyDriver):
     # ---- training previews on the SFT checkpoint (train_preview_checkpoint; after @Murf-Code, PR #195) -------------
     def park_for_preview(self, dit, device):
         """Stream all but two of the training model's blocks so the SFT model fits beside it; an NF4 base cannot
-        stream and is small - left as it is (token None)."""
-        if getattr(dit, "_nf4_quantized", False):
+        stream and is small - left as it is (token None); so is any base on a Mac, where the card's memory is the Mac's
+        and streaming frees nothing."""
+        if getattr(dit, "_nf4_quantized", False) or not accel.needs_block_swap():
             return None
         orig = int(dit.blocks_to_swap or 0)
         dit.enable_block_swap(len(dit.layers) - 2, torch.device(device), True)
@@ -85,7 +87,7 @@ class MOSSImageDriver(FamilyDriver):
         from fizgig.families import quant
         cuda = torch.cuda.is_available() and torch.device(device).type == "cuda"
         if cuda:
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         free = quant.free_vram_gb() if cuda else float("inf")     # FIZGIG_SIM_VRAM_GB: the simulated card's
         size = os.path.getsize(path) / 1024 ** 3
         if "convrot" in os.path.basename(path).lower():

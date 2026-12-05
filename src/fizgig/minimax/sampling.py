@@ -30,6 +30,7 @@ import logging
 import torch
 
 from fizgig.minimax.model import AUDIO_CHANNELS, ForwardAborted, audio_latents_for_frames
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -454,8 +455,7 @@ def encode_sample_prompts(te_path, prompts, *, device="cuda", quantize=True):
     out = [te.encode(p).cpu() for p in prompts]
     del te
     gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    accel.empty_cache()
     return out
 
 

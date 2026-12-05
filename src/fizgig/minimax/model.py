@@ -33,6 +33,7 @@ from typing import Optional
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -442,7 +443,7 @@ def _resolve_bf16_sdpa_fit(q):
     if cap[0] >= 8:
         st["state"] = "disabled"
         return
-    free, _ = torch.cuda.mem_get_info(q.device.index)
+    free, _ = accel.mem_get_info(q.device.index)
     st["max_s"] = int(math.sqrt(
         _BF16_SDPA_FREE_FRACTION * free
         / (_BF16_SDPA_MATH_BYTES_PER_ELEM * q.shape[1])))
@@ -754,7 +755,7 @@ class MiniMaxH3DiT(nn.Module):
                     _cls = H3Int8H2DOffloader
                     dev = next((m.qdata.device for b in self.blocks for m in b.modules()
                                 if m.__class__.__name__ == "ConvRotInt8Linear"
-                                and m.qdata.is_cuda), None) or torch.device("cuda")
+                                and m.qdata.is_cuda), None) or accel.device()
                 elif "Linear4bit" in _tail_types:
                     from .h3_nf4_h2d_offload import H3NF4H2DOffloader
                     _cls = H3NF4H2DOffloader
@@ -763,13 +764,13 @@ class MiniMaxH3DiT(nn.Module):
                     # reason) — a non-default CUDA index would otherwise put the ring
                     # slots and copy stream on the wrong card.
                     dev = next((p.device for p in self.blocks[0].parameters()
-                                if p.is_cuda), None) or torch.device("cuda")
+                                if p.is_cuda), None) or accel.device()
                 elif "HQQ4bitLinear" in _tail_types:
                     from .h3_hqq_h2d_offload import H3HQQH2DOffloader
                     _cls = H3HQQH2DOffloader
                     dev = next((m.W_q.device for b in self.blocks for m in b.modules()
                                 if m.__class__.__name__ == "HQQ4bitLinear"
-                                and m.W_q.is_cuda), None) or torch.device("cuda")
+                                and m.W_q.is_cuda), None) or accel.device()
                 else:
                     raise RuntimeError(
                         f"no ring-streamable modules in the swapped tail "
@@ -1014,7 +1015,7 @@ class MiniMaxH3DiT(nn.Module):
         # rope
         pos = image_position_ids(text_len, lat_h, lat_w, n_audio_latents,
                                  refs=ref_shapes or None, latent_t=latent_t,
-                                 keyframes=kf_indices or None).to(device)
+                                 keyframes=kf_indices or None).to(device, torch.float32)   # MPS: no float64
         cos, sin = rope_cos_sin(pos, self.rope.inv_freq.to(device))
         cos, sin = cos.to(dtype), sin.to(dtype)
         if token_keep is not None:
@@ -1241,7 +1242,7 @@ class MiniMaxH3DiT(nn.Module):
             audio_t_index = int(inverse[1]) if n_audio else 0
 
             pos = image_position_ids(text_len, lat_h, lat_w, n_audio_latents,
-                                     latent_t=latent_t).to(device)
+                                     latent_t=latent_t).to(device, torch.float32)   # MPS: no float64
             cos, sin = rope_cos_sin(pos, self.rope.inv_freq.to(device))
             cos, sin = cos.to(dtype), sin.to(dtype)
             start = 0

@@ -19,6 +19,7 @@ import logging
 import torch
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,16 @@ class MiniMaxDriver(FamilyDriver):
             if not quiet:
                 logger.info(f"[vram] {bsz} pictures a step: +{more:.1f} GB planned for the pictures past the first")
             adapter += more
-        if precision == "auto" and blocks_to_swap >= 0:
+        if accel.is_mps():
+            # a Mac: memory is shared, so nothing streams; NF4 is bitsandbytes' (CUDA). int8 runs its eager W8A16 path
+            # (bf16 matmuls on the codes), HQQ dequantises in plain torch
+            if precision == "nf4":
+                raise ValueError("MiniMax H3: NF4 needs an NVIDIA or AMD card (bitsandbytes); on a Mac pick int8 or HQQ")
+            mode = ("int8" if int8 else "hqq") if precision == "auto" else precision
+            if mode == "int8" and not int8:
+                raise ValueError(T.int8_problem(path, self.description))
+            n, why = 0, f"a Mac: {mode}, no block swap (memory is shared), {free:.1f} GB free"
+        elif precision == "auto" and blocks_to_swap >= 0:
             # a hand-set swap skips the planner: the precision is the file's own, as in the old trainer
             mode, n = ("int8" if int8 else "nf4"), blocks_to_swap
             why = (f"chosen from the checkpoint, not from free VRAM, because Blocks Swap is set to {n} rather than "
@@ -175,7 +185,7 @@ class MiniMaxDriver(FamilyDriver):
 
     def _plan_previews(self, n_swap):
         try:
-            total = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1e9
+            total = accel.total_memory() / 1e9
         except Exception:
             total = 99.0
         frames = int(self.options.get("preview_frames", 1) or 1)
@@ -740,8 +750,7 @@ class MiniMaxDriver(FamilyDriver):
             return [(zi.squeeze(1) if zi.dim() == 4 else zi).cpu() for zi in z]
         finally:
             enc.to("cpu")
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            accel.empty_cache()
 
     def slider_setup(self, group):
         """A pair slider's derived clip stills sit out (step_policy); the dial's previews render at the Samples tab's
@@ -795,8 +804,7 @@ class MiniMaxDriver(FamilyDriver):
         import gc
         del te
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        accel.empty_cache()
 
     @torch.no_grad()
     def encode_text(self, te, captions):
@@ -873,7 +881,7 @@ class MiniMaxDriver(FamilyDriver):
         turbo_adaln_unpatch([p for v in held.values() for p in v])
         pairs = [p for r in roles for p in held.get(r, [])] + list(extra)
         if pairs:
-            device = next(p for p in dit.parameters() if p.device.type == "cuda").device
+            device = next(p for p in dit.parameters() if accel.is_gpu(p.device)).device
             turbo_adaln_patch(dit, pairs, device, DTYPE)
 
     @torch.no_grad()
@@ -948,7 +956,7 @@ class MiniMaxDriver(FamilyDriver):
                                f"slowly. The Turbo LoRA (Preferences) or a still Sample length make it lighter.")
             return False
 
-        oom = (torch.cuda.OutOfMemoryError, getattr(torch, "AcceleratorError", torch.cuda.OutOfMemoryError),
+        oom = (accel.OutOfMemoryError, getattr(torch, "AcceleratorError", accel.OutOfMemoryError),
                sampling.PreviewAborted)
         while True:
             state["wh"], state["frames"] = (width, height), frames
@@ -965,7 +973,7 @@ class MiniMaxDriver(FamilyDriver):
                     from fizgig.families.workbench import RenderCancelled
                     raise RenderCancelled() from state["cancel"]
                 gc.collect()
-                torch.cuda.empty_cache()
+                accel.empty_cache()
                 nf = clip_fallback_frames(frames) if frames > 1 else 1
                 if nf > 1:
                     logger.warning(f"[preview] OOM at {frames} frames - retrying this sample at {nf} frames "
@@ -993,9 +1001,11 @@ class MiniMaxDriver(FamilyDriver):
         slower restore on a WDDM card."""
         from fizgig.minimax.common import park_dit_partial
         from fizgig.utils.device import plannable_free_vram
+        if not accel.needs_block_swap():      # a Mac: the card's memory is the Mac's, parking frees nothing
+            return False
         need_gb = 7.5 if need_gb is None else need_gb
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         free = plannable_free_vram()
         if free >= need_gb:
             return False
@@ -1004,14 +1014,14 @@ class MiniMaxDriver(FamilyDriver):
                     f"for this pass.")
         park_dit_partial(dit, need_gb=need)
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return True
 
     def unpark(self, dit, device, token):
         if token:
             from fizgig.minimax.common import restore_parked_dit
             restore_parked_dit(dit, device, getattr(self, "_n_swap", 0))     # swap-aware: never the whole base
-            torch.cuda.empty_cache()
+            accel.empty_cache()
 
     @torch.no_grad()
     def decode(self, vae, latents, width, height):
@@ -1037,8 +1047,7 @@ class MiniMaxDriver(FamilyDriver):
         finally:
             if not self.keep_vae_resident:
                 vae["video"].to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                accel.empty_cache()
 
     @torch.no_grad()
     def decode_audio(self, vae, audio):
@@ -1052,8 +1061,7 @@ class MiniMaxDriver(FamilyDriver):
         finally:
             if not self.keep_vae_resident:
                 vae["audio"].to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                accel.empty_cache()
 
     def save_preview(self, result, path):
         """The old previews' contract: a clip writes every 2nd frame as JPEG in <stem>.clip/, the wav and a playable

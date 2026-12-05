@@ -59,7 +59,8 @@ def plannable_free_vram(device: Optional[Union[str, torch.device]] = None) -> fl
     idx = None
     if device is not None:
         idx = torch.device(device).index
-    free_b, total_b = torch.cuda.mem_get_info(idx if idx is not None else 0)
+    from fizgig.utils import accel
+    free_b, total_b = accel.mem_get_info(idx if idx is not None else 0)
     free = free_b / 1e9
     sim = os.environ.get("FIZGIG_SIM_VRAM_GB", "").strip()
     if sim:

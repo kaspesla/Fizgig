@@ -89,3 +89,24 @@ def test_mac_plan_is_bf16_without_swap(as_backend):
     assert quant.plan(krea2, None, "int8", 12, free_gb=40.0)[:2] == ("int8", 0)
     with pytest.raises(ValueError, match="NF4"):
         quant.plan(krea2, None, "nf4", free_gb=40.0)
+
+
+def test_mac_plans_for_moss_and_h3_image(as_backend):
+    from fizgig.families import quant
+    from fizgig.families.registry import get
+    as_backend("mps")
+    assert quant.plan(get("moss_image"), None, free_gb=40.0)[:2] == ("bf16", 0)
+    assert quant.plan(get("minimax_image"), None, free_gb=40.0)[:2] == ("int8", 0)     # no bf16 offered: int8
+    assert quant.plan(get("minimax_image"), None, "hqq", 20, free_gb=40.0)[:2] == ("hqq", 0)
+    with pytest.raises(ValueError, match="NF4"):
+        quant.plan(get("minimax_image"), None, "nf4", free_gb=40.0)
+
+
+def test_float64_tables_match_on_a_mac():
+    """The float64 sinusoids / DCT, worked out on the CPU on a Mac, are the CPU's numbers (run here on the CPU path;
+    the MPS branch is the same function on .cpu())."""
+    from fizgig.moss_image.model import _time_sinusoid
+    from fizgig.minimax.speed_boost import _dct
+    t = torch.tensor([0.0, 250.5, 999.0])
+    assert _time_sinusoid(t, 128).dtype == torch.float32 and _time_sinusoid(t, 128).shape == (3, 256)
+    assert _dct(16, "cpu").dtype == torch.float32

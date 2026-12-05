@@ -236,14 +236,15 @@ class Automagic4(Automagic3):
             if not logs:
                 continue
             dev = logs[0].device
-            vals = torch.stack([t.to(dev) for t in logs])
+            calc = torch.device("cpu") if dev.type == "mps" else dev    # MPS has no float64 for the weights
+            vals = torch.stack([t.to(calc) for t in logs])
             weights = torch.tensor(
-                self._group_sens_numel[gi], dtype=torch.float64, device=dev
+                self._group_sens_numel[gi], dtype=torch.float64, device=calc
             )
             order = vals.argsort()
             cum = weights[order].cumsum(0)
             pos = torch.searchsorted(cum, cum[-1:] * self.sensitivity_quantile)
-            ref = vals[order][pos.clamp_(max=len(logs) - 1)].squeeze(0).exp_()
+            ref = vals[order][pos.clamp_(max=len(logs) - 1)].squeeze(0).exp_().to(dev)
             self._group_ref[gi] = ref
             for p in group["params"]:
                 st = self.state.get(p)

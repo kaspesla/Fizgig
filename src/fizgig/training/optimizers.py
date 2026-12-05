@@ -251,8 +251,11 @@ def automagic4_brakes(optimizer):
             else:
                 inv = (st["exp_avg_sq"].float() + group["eps"]).rsqrt()
             bal = inv.mul_(ref.float() * math.sqrt(bias)).clamp_(max=1.0)
-            sums.append(bal.sum().double() if not sums else bal.sum().double().to(sums[0].device))
-            counts.append((bal < 1.0).sum().double().to(sums[0].device))
+            bsum, bcount = bal.sum(), (bal < 1.0).sum()
+            if bsum.device.type == "mps":      # MPS has no float64: the two scalars add up on the CPU
+                bsum, bcount = bsum.cpu(), bcount.cpu()
+            sums.append(bsum.double() if not sums else bsum.double().to(sums[0].device))
+            counts.append(bcount.double().to(sums[0].device))
             del bal, inv
         if not n:
             out.append((1.0, 0.0))

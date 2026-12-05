@@ -22,6 +22,7 @@ import torch
 import torch.nn as nn
 
 from fizgig.minimax.rotation_ft import H3NF4Rotator
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -246,7 +247,7 @@ class H3FTBackend:
         if self.rot.active:
             self.rot.deactivate(list(self.rot.active))
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         if not want:
             return 0
         free, need = plannable_free_vram(), self._window_gb(want) + 2.0
@@ -255,7 +256,7 @@ class H3FTBackend:
                         "full park/restore round-trip.", free, need)
             park_dit_to_cpu(self.dit)
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             restore_parked_dit(self.dit, self.device, 0)
             logger.info("[h3-ft] post-defrag: %.1f GB free", plannable_free_vram())
         self._rebuild_ring(want)
@@ -279,7 +280,7 @@ class H3FTBackend:
                 blk._h2d_offloader = None
             old = None
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             for cname, child in dit.named_children():
                 if cname != "blocks":
                     child.to(device)
@@ -289,11 +290,11 @@ class H3FTBackend:
         ring.move_static_weights_to_gpu()
         ring.prepare()
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         for i in sorted(resident):
             bind_block_packed_to(dit.blocks[i], device)
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         dit._h2d_offloader = ring
         for blk in dit.blocks:
             blk._h2d_offloader = ring
@@ -310,7 +311,7 @@ class H3FTBackend:
         if self.rot.active:
             self.rot.deactivate(list(self.rot.active))
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
 
     @property
     def active(self):

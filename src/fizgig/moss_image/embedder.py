@@ -22,6 +22,7 @@ import logging
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -441,8 +442,7 @@ class MOSSTextEncoder:
 
     def unload(self):
         self.model = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        accel.empty_cache()
 
     def template(self, prompt: str) -> str:
         return self.tokenizer.apply_chat_template([{"role": "user", "content": prompt}], tokenize=False,

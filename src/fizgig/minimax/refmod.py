@@ -40,6 +40,7 @@ import torch.nn.functional as F
 
 from fizgig.minimax.refmod_meta import NODE_META_KEY, NODE_TOKEN_CAP  # noqa: F401
 from fizgig.utils.upright import upright
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -538,7 +539,7 @@ def encode_folder_audio(image_dirs, *, audio_vae_path: Optional[str], max_second
         raise RuntimeError("an audio mod needs the H3 audio VAE — set the Audio VAE path in "
                            "Preferences (Model Paths, MiniMax H3)")
     from fizgig.minimax.audio_vae import load_minimax_h3_audio_vae
-    device = device or torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = device or accel.device()
     logger.info(f"[refmod] audio: {wav.shape[1] / AUDIO_SAMPLE_RATE:.1f} s from {len(sources)} "
                 f"source(s) — {', '.join(sources)}")
     vae = load_minimax_h3_audio_vae(audio_vae_path, device=device, dtype=torch.float32)
@@ -546,8 +547,7 @@ def encode_folder_audio(image_dirs, *, audio_vae_path: Optional[str], max_second
         latent = encode_audio_mod(vae, wav)
     finally:
         del vae
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        accel.empty_cache()
     return latent, sources
 
 
@@ -973,18 +973,18 @@ def render_previews(dit, mod: torch.Tensor, encoded_prompts, *, out_dir: str, ou
             turbo_net.to("cpu")
     del ref
     gc.collect()
-    torch.cuda.empty_cache()
+    accel.empty_cache()
     # decode: on 16 GB-class cards the whole base parks for the VAE (same rule as training)
     parked = False
     try:
-        small = torch.cuda.get_device_properties(torch.cuda.current_device()).total_memory / 1e9 < 20.0
+        small = accel.total_memory() / 1e9 < 20.0
     except Exception:
         small = False
     if decoder is not None and small:
         park_dit_to_cpu(dit)
         parked = True
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     try:
         if decoder is not None:
             decoder = decoder.to(device)
@@ -1017,7 +1017,7 @@ def render_previews(dit, mod: torch.Tensor, encoded_prompts, *, out_dir: str, ou
         if parked:
             restore_parked_dit(dit, device, n_swap)
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     return [os.path.join(out_dir, s + ".png") for s, _ in rendered]
 
 
@@ -1049,7 +1049,7 @@ def run_refmod(*, dataset_config: str, output_dir: str, output_name: str, dit_pa
     from fizgig.training.metadata import ARCHITECTURE_MINIMAX
     from multiprocessing import Value
 
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    device = accel.device()
     dtype = torch.bfloat16
     torch.manual_seed(seed)
     os.makedirs(output_dir, exist_ok=True)
@@ -1244,8 +1244,7 @@ def run_refmod(*, dataset_config: str, output_dir: str, output_name: str, dit_pa
     del dit, turbo, decoder, _preview
     import gc
     gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    accel.empty_cache()
     _dirs = [getattr(ds, "image_directory", "") for ds in group.datasets]
     if _audio == "folder":
         make_audio_refmod(_dirs, _out_base + "_audio", name=output_name + "_audio",

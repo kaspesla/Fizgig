@@ -24,6 +24,7 @@ import logging
 import torch
 from bitsandbytes.functional import QuantState
 from bitsandbytes.nn import Linear4bit, Params4bit
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -368,7 +369,7 @@ class H3NF4H2DOffloader:
         self.loaded_block = [None] * self.ring_size
         self.free_event = [None] * self.ring_size
         self.copy_done.clear()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
 
     def __del__(self):
         # Belt-and-braces mirror of the int8 twin: if an owner drops the object without

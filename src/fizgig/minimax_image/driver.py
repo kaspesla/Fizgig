@@ -19,6 +19,7 @@ from fizgig.families.driver import (Block, BlockGroup, FamilyDriver, picture_los
                                     with_prior)
 from fizgig.minimax_image import model as M
 from fizgig.minimax_image import sampling as S
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -144,9 +145,11 @@ class MiniMaxH3ImageDriver(FamilyDriver):
         ~3 GB (the 24-layer decoder in fp32 and one row of 256 px tiles)."""
         from fizgig.minimax.common import park_dit_partial
         from fizgig.utils.device import plannable_free_vram
+        if not accel.needs_block_swap():      # a Mac: the card's memory is the Mac's, parking frees nothing
+            return False
         need_gb = 3.0 if need_gb is None else need_gb
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         free = plannable_free_vram()
         if free >= need_gb:
             return False
@@ -154,14 +157,14 @@ class MiniMaxH3ImageDriver(FamilyDriver):
                     f"of tail blocks for this pass.")
         park_dit_partial(dit, need_gb=need_gb - free + 1.0)
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return True
 
     def unpark(self, dit, device, token):
         if token:
             from fizgig.minimax.common import restore_parked_dit
             restore_parked_dit(dit, device, getattr(self, "_n_swap", 0))
-            torch.cuda.empty_cache()
+            accel.empty_cache()
 
     # ---- text encoder: H3's ----------------------------------------------------------------------
     def load_text_encoder(self, path, device):
@@ -181,8 +184,7 @@ class MiniMaxH3ImageDriver(FamilyDriver):
     def unload_text_encoder(self, te):
         del te
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        accel.empty_cache()
 
     @torch.no_grad()
     def encode_text(self, te, captions):
@@ -260,8 +262,7 @@ class MiniMaxH3ImageDriver(FamilyDriver):
         finally:
             if not self.keep_vae_resident:
                 m.to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                accel.empty_cache()
 
     @torch.no_grad()
     def decode(self, vae, latents, width, height):
@@ -274,8 +275,7 @@ class MiniMaxH3ImageDriver(FamilyDriver):
         finally:
             if not self.keep_vae_resident:
                 m.to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                accel.empty_cache()
 
     # ---- training -----------------------------------------------------------------------------------
     def _sigma(self, generator, min_t, max_t):
