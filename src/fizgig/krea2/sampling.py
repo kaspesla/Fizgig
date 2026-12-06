@@ -63,9 +63,10 @@ def gather_valid_text(txt, mask):
     #
     # Accepted because ~5e-03 is the scale of ordinary bf16 step noise and training is stochastic
     # anyway. Set FIZGIG_ATTN_TRIM_MULTIPLE=1 for the old exact-length behaviour.
-    from fizgig.krea2.attention import _TRIM_MULTIPLE
-    if _TRIM_MULTIPLE > 1:
-        max_len = ((max_len + _TRIM_MULTIPLE - 1) // _TRIM_MULTIPLE) * _TRIM_MULTIPLE
+    from fizgig.krea2.attention import _trim_multiple
+    m = _trim_multiple()
+    if m > 1:
+        max_len = ((max_len + m - 1) // m) * m
     out = txt.new_zeros(txt.shape[0], max_len, txt.shape[2], txt.shape[3])
     newmask = torch.zeros(txt.shape[0], max_len, device=txt.device, dtype=torch.bool)
     for i, v in enumerate(valid):
