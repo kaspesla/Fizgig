@@ -27,6 +27,8 @@ import torch
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
+from fizgig.utils import accel  # noqa: E402
+
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".avif"}   # as the Captions tab (web/captions.py): what training reads
 VIDEO_EXTENSIONS = {".mp4"}
 
@@ -266,16 +268,16 @@ def _run_job(state: CaptionState, job: dict) -> bool:
 def free(state: CaptionState) -> None:
     state.captioner.unload()
     state.captioner = None
-    if torch.cuda.is_available():
-        torch.cuda.synchronize()
-        torch.cuda.empty_cache()
+    if accel.is_available():
+        accel.synchronize()
+        accel.empty_cache()
 
 
 def _serve(config_path: str) -> int:
     _quiet_worker_logs()
     with open(config_path, encoding="utf-8") as f:
         config = json.load(f)
-    device = config.get("device") or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = config.get("device") or accel.device().type
 
     try:
         state = _load_state_from_config(config, device)
@@ -355,7 +357,7 @@ def main() -> int:
         return 1
 
     _quiet_worker_logs()
-    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = args.device or accel.device().type
     try:
         state = _load_state_from_config({"captioner": args.captioner, "include_video": args.include_video,
                                          "files": {"path": args.model_file}}, device)

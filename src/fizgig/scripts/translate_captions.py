@@ -29,7 +29,8 @@ def _load():
     import torch
     from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
     from fizgig.utils.hf_cache import from_pretrained_cache_first
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    from fizgig.utils import accel
+    device = accel.device().type
     tok = from_pretrained_cache_first(AutoTokenizer, MODEL_ID)
     model = from_pretrained_cache_first(AutoModelForSeq2SeqLM, MODEL_ID,
                                         torch_dtype=torch.float16 if device == "cuda" else torch.float32).to(device)

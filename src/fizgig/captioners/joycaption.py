@@ -18,7 +18,9 @@ class JoyCaption(Captioner):
         from fizgig.utils.hf_cache import from_pretrained_cache_first
         kw = {"revision": self.files["revision"]}
         self.processor = from_pretrained_cache_first(AutoProcessor, self.files["repo"], **kw)
-        if self.device != "cuda":
+        if self.device == "mps":                  # a Mac: bf16 on its graphics (NF4 is bitsandbytes', CUDA only)
+            mk = {"torch_dtype": torch.bfloat16, "device_map": {"": "mps"}}
+        elif self.device != "cuda":
             mk = {"torch_dtype": torch.float32}
         elif self.precision == "nf4":
             from transformers import BitsAndBytesConfig
