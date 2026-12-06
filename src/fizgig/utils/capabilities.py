@@ -101,7 +101,7 @@ class Capabilities:
     def summary(self) -> str:
         if self.is_mps:
             return (f"{self.device_name}, {self.vram_free_gb:.1f} GB free of {self.vram_gb:.0f} GB (shared with the "
-                    f"Mac) — MPS · fp8 no · int8 no · nf4 no")
+                    f"Mac) — MPS · fp8 no · int8 no · nf4 {'yes' if self.bitsandbytes else 'no'}")
         if not self.has_cuda:
             return "no GPU device"
         backend = "ROCm" if self.is_rocm else "CUDA"
@@ -163,7 +163,9 @@ def detect() -> Capabilities:
             caps.device_name = accel.device_name()
             free_b, total_b = accel.mem_get_info()
             caps.vram_gb, caps.vram_free_gb = total_b / 1024 ** 3, free_b / 1024 ** 3
-            caps.notes.append("Apple Silicon (MPS): no fp8 / int8 matmul, NF4 or torch.compile")
+            caps.bitsandbytes = accel.supports_nf4()
+            caps.notes.append("Apple Silicon (MPS): no fp8 / int8 matmul or torch.compile"
+                              + ("" if caps.bitsandbytes else "; NF4 needs bitsandbytes 0.49+"))
             return caps
         caps.notes.append("GPU unavailable")
         return caps

@@ -47,6 +47,21 @@ def test_mac_turns_off_every_cuda_only_path(as_backend):
                     accel.supports_fp8_compute(), accel.needs_block_swap()))
 
 
+def test_nf4_on_a_mac_needs_bitsandbytes_mps_backend(as_backend, monkeypatch):
+    import importlib.util
+    as_backend("cpu")
+    assert not accel.supports_nf4()
+    as_backend("cuda")
+    assert accel.supports_nf4()
+    as_backend("mps")
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda n, *a: object() if n == "bitsandbytes.backends.mps" else real(n, *a))
+    assert accel.supports_nf4() and not accel.supports_bitsandbytes()   # NF4 yes, 8-bit optimizers no
+    monkeypatch.setattr(importlib.util, "find_spec", lambda n, *a: None)  # an older bitsandbytes
+    assert not accel.supports_nf4()
+
+
 def test_cuda_keeps_every_path(as_backend):
     as_backend("cuda")
     assert accel.device() == torch.device("cuda")
@@ -79,27 +94,35 @@ def test_mac_memory_and_rng_are_real():
     accel.empty_cache()
 
 
-def test_mac_plan_is_bf16_without_swap(as_backend):
+def test_mac_plan_is_bf16_without_swap(as_backend, monkeypatch):
     from fizgig.families import quant
     from fizgig.families.registry import get
     as_backend("mps")
-    krea2 = get("krea2")
+    monkeypatch.setattr(accel, "supports_nf4", lambda: True)
+    krea2 = get("krea2")                                  # measured: bf16 28.9 GB, nf4 15.0
     assert quant.plan(krea2, None, free_gb=40.0) == ("bf16", 0, "a Mac: bf16, no block swap (memory is shared), "
                                                                "40.0 GB free")
     assert quant.plan(krea2, None, "int8", 12, free_gb=40.0)[:2] == ("int8", 0)
+    assert quant.plan(krea2, None, "nf4", 12, free_gb=40.0)[:2] == ("nf4", 0)
+    assert quant.plan(krea2, None, free_gb=24.0)[:2] == ("nf4", 0)    # bf16 won't fit a 24 GB Mac: NF4
+    assert quant.plan(krea2, None, free_gb=10.0)[:2] == ("nf4", 0)    # nothing fits: the smallest
+    monkeypatch.setattr(accel, "supports_nf4", lambda: False)        # bitsandbytes without its MPS backend
+    assert quant.plan(krea2, None, free_gb=24.0)[:2] == ("bf16", 0)
     with pytest.raises(ValueError, match="NF4"):
         quant.plan(krea2, None, "nf4", free_gb=40.0)
 
 
-def test_mac_plans_for_moss_and_h3_image(as_backend):
+def test_mac_plans_for_moss_and_h3_image(as_backend, monkeypatch):
     from fizgig.families import quant
     from fizgig.families.registry import get
     as_backend("mps")
     assert quant.plan(get("moss_image"), None, free_gb=40.0)[:2] == ("bf16", 0)
     assert quant.plan(get("minimax_image"), None, free_gb=40.0)[:2] == ("int8", 0)     # no bf16 offered: int8
     assert quant.plan(get("minimax_image"), None, "hqq", 20, free_gb=40.0)[:2] == ("hqq", 0)
-    with pytest.raises(ValueError, match="NF4"):
-        quant.plan(get("minimax_image"), None, "nf4", free_gb=40.0)
+    monkeypatch.setattr(accel, "supports_nf4", lambda: True)
+    assert quant.plan(get("minimax_image"), None, free_gb=40.0)[:2] == ("int8", 0)     # int8 fits: kept
+    assert quant.plan(get("minimax_image"), None, free_gb=20.0)[:2] == ("nf4", 0)      # int8 (22.7 GB) won't
+    assert quant.plan(get("minimax_image"), None, "nf4", free_gb=40.0)[:2] == ("nf4", 0)
 
 
 def test_float64_tables_match_on_a_mac():
@@ -110,3 +133,4 @@ def test_float64_tables_match_on_a_mac():
     t = torch.tensor([0.0, 250.5, 999.0])
     assert _time_sinusoid(t, 128).dtype == torch.float32 and _time_sinusoid(t, 128).shape == (3, 256)
     assert _dct(16, "cpu").dtype == torch.float32
+
