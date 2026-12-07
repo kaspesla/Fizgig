@@ -80,7 +80,7 @@ class CaptionResult:
 
 
 class Captioner:
-    """The class a captioner implements. Fizgig constructs it with its description, the device ("cuda" / "cpu"), its
+    """The class a captioner implements. Fizgig constructs it with its description, the device ("cuda" / "mps" / "cpu"), its
     files ({"repo", "revision", "code_revision"} or {"path"}) and, for one with precisions, the one to load in; calls
     load() once, caption() per picture, and unload() before the worker exits."""
 

@@ -361,7 +361,7 @@ def plan(desc, driver, precision="auto", blocks_to_swap=-1, free_gb=None, margin
     (adapter_extra_gb). dit_path: Auto leaves out a precision that file can't load at (driver.precision_problem:
     MiniMax H3's int8 of its full unpruned file, #357). Returns (precision, blocks_to_swap, reason)."""
     if accel.is_mps():
-        return _plan_mac(desc, precision, free_gb)
+        return _plan_mac(desc, precision, free_gb, margin_gb, megapixels, pictures)
     if free_gb is None:
         free_gb = free_vram_gb()
     extra = batch_extra(desc, megapixels, pictures) + max(0.0, float(adapter_gb or 0))
@@ -419,18 +419,25 @@ def plan(desc, driver, precision="auto", blocks_to_swap=-1, free_gb=None, margin
     return precision, blocks_to_swap, "as set"
 
 
-def _plan_mac(desc, precision, free_gb=None):
+def _plan_mac(desc, precision, free_gb=None, margin_gb=1.5, megapixels=1.0, pictures=1):
     """plan() on a Mac. The graphics chip shares the Mac's memory, so block swap only copies weights from memory to
-    the same memory: never. NF4 runs on bitsandbytes' CUDA kernels: not offered. int8 runs, but torch._int_mm is ~10x
-    slower than a bf16 matmul on Apple Silicon (an M3 Max, 4096x3072x12288: 250 ms vs 25), so Auto takes bf16 and int8
-    is only used when picked."""
+    the same memory: never. NF4 runs on bitsandbytes' MPS backend (accel.supports_nf4) at about bf16's speed - each
+    layer's weight is unpacked to bf16 as it runs - with a quarter of its memory. int8 runs, but torch._int_mm is ~10x
+    slower than a bf16 matmul on Apple Silicon (an M3 Max, 4096x3072x12288: 250 ms vs 25). So Auto takes bf16 (int8
+    for a family with no bf16, MiniMax H3 Image, whose int8 runs as bf16 maths) when it fits, else NF4."""
     if free_gb is None:
         free_gb = free_vram_gb()
-    if precision == "nf4":
-        raise ValueError(f"{desc.display_name}: NF4 needs an NVIDIA or AMD card (bitsandbytes); on a Mac pick bf16")
+    nf4 = "nf4" in desc.precisions and accel.supports_nf4()
+    if precision == "nf4" and "nf4" in desc.precisions and not nf4:
+        raise ValueError(f"{desc.display_name}: NF4 on a Mac needs bitsandbytes 0.49 or newer (its MPS backend); "
+                         f"on this one pick bf16")
     if precision == "auto":
-        precision = next((p for p in ("bf16", "int8") if p in desc.precisions), desc.precisions[0])
-        return precision, 0, f"a Mac: {precision}, no block swap (memory is shared), {free_gb:.1f} GB free"
+        first = next((p for p in ("bf16", "int8") if p in desc.precisions), desc.precisions[0])
+        if fits(desc, first, 0, free_gb, megapixels, pictures, margin_gb) or not nf4:
+            return first, 0, f"a Mac: {first}, no block swap (memory is shared), {free_gb:.1f} GB free"
+        if fits(desc, "nf4", 0, free_gb, megapixels, pictures, margin_gb):
+            return "nf4", 0, f"a Mac: {first} won't fit {free_gb:.1f} GB free - nf4, no block swap"
+        return "nf4", 0, f"a Mac: nothing fits {free_gb:.1f} GB comfortably: nf4, the smallest (no block swap)"
     if precision not in desc.precisions:
         raise ValueError(f"{desc.display_name} offers {list(desc.precisions)}, not {precision!r}")
     return precision, 0, f"a Mac: {precision} as set, no block swap (memory is shared)"

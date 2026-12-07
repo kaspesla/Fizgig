@@ -145,10 +145,11 @@ class MiniMaxDriver(FamilyDriver):
                 logger.info(f"[vram] {bsz} pictures a step: +{more:.1f} GB planned for the pictures past the first")
             adapter += more
         if accel.is_mps():
-            # a Mac: memory is shared, so nothing streams; NF4 is bitsandbytes' (CUDA). int8 runs its eager W8A16 path
-            # (bf16 matmuls on the codes), HQQ dequantises in plain torch
-            if precision == "nf4":
-                raise ValueError("MiniMax H3: NF4 needs an NVIDIA or AMD card (bitsandbytes); on a Mac pick int8 or HQQ")
+            # a Mac: memory is shared, so nothing streams. int8 runs its eager W8A16 path (bf16 matmuls on the codes),
+            # HQQ dequantises in plain torch, NF4 runs on bitsandbytes' MPS backend when picked
+            if precision == "nf4" and not accel.supports_nf4():
+                raise ValueError("MiniMax H3: NF4 on a Mac needs bitsandbytes 0.49 or newer (its MPS backend); "
+                                 "on this one pick int8 or HQQ")
             mode = ("int8" if int8 else "hqq") if precision == "auto" else precision
             if mode == "int8" and not int8:
                 raise ValueError(T.int8_problem(path, self.description))

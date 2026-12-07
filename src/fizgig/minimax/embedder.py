@@ -791,10 +791,10 @@ def load_minimax_h3_te(path: str, device="cuda", compute_dtype=torch.bfloat16,
         raise ValueError("te_quant='nvfp4' needs the nvfp4-awq checkpoint")
     if not quantize:
         mode = "none"
-    if mode == "nf4" and accel.is_mps():
-        # NF4 is bitsandbytes' CUDA kernels: a Mac keeps the bf16 file's weights as they are (~64 GB; the nvfp4-awq
-        # file stays 4-bit in plain torch and is the one to use on a smaller Mac)
-        print("[minimax-te] a Mac: NF4 needs an NVIDIA or AMD card - the bf16 text encoder loads unquantized "
+    if mode == "nf4" and accel.is_mps() and not accel.supports_nf4():
+        # an older bitsandbytes without its MPS backend: the bf16 file's weights load as they are (~64 GB; the
+        # nvfp4-awq file stays 4-bit in plain torch)
+        print("[minimax-te] a Mac: NF4 needs bitsandbytes 0.49 or newer - the bf16 text encoder loads unquantized "
               "(~64 GB); the nvfp4-awq file is ~16 GB", flush=True)
         mode = "none"
 

@@ -217,8 +217,22 @@ def supports_streams() -> bool:
 
 
 def supports_bitsandbytes() -> bool:
-    """bitsandbytes' NF4 weights and 8-bit optimizers: CUDA kernels."""
+    """bitsandbytes' 8-bit optimizers: CUDA kernels (their update step has no MPS version)."""
     return backend() == "cuda"
+
+
+def supports_nf4() -> bool:
+    """bitsandbytes' NF4 weights. CUDA; on a Mac, a bitsandbytes with its MPS backend (0.49+: the 4-bit ops in
+    plain PyTorch on the Mac's graphics, or Metal kernels on macOS 26+)."""
+    if backend() == "cuda":
+        return True
+    if backend() != "mps":
+        return False
+    import importlib.util
+    try:
+        return importlib.util.find_spec("bitsandbytes.backends.mps") is not None
+    except ImportError:          # bitsandbytes not installed
+        return False
 
 
 def supports_compile() -> bool:
