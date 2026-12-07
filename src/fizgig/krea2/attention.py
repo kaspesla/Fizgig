@@ -60,9 +60,8 @@ _TRIM_SET = bool(os.environ.get("FIZGIG_ATTN_TRIM_MULTIPLE", "").strip())
 
 def _exact_attention() -> bool:
     """A Mac (MPS) trims exactly and keeps masks out of attention, as AMD does: the x64 rounding is for cuDNN's
-    per-shape planning, which a Mac doesn't have either, and an unmasked call is the one Metal Flash Attention (UMFA,
-    FIZGIG_ATTENTION=metal_flash) can take in training - a masked one falls back to PyTorch's own SDPA. Asked per
-    call (cheap), so checks that hide the Mac see the NVIDIA behaviour."""
+    per-shape planning, which a Mac doesn't have either; no padding means fewer tokens and the cheaper unmasked call.
+    Asked per call (cheap), so checks that hide the Mac see the NVIDIA behaviour."""
     from fizgig.utils import accel
     return accel.is_mps()
 
@@ -276,7 +275,7 @@ def attention(
     # loss in training on an MI350X; #341 / #343) and can fall to the math kernel. A batch whose captions differ in
     # length goes through the per-sample path instead: each sample sliced to its own length, no mask, the same result.
     # (Compiled blocks keep the mask: the per-sample slices would recompile; Auto never compiles on ROCm.) A Mac does
-    # the same, so Metal Flash Attention can take every call.
+    # the same, so its attention calls stay unmasked.
     if ((_HIP or _exact_attention()) and attn_params.attn_mode == "torch" and not attn_params.split_attn and not seqlen_trimmed
             and not COMPILED_BLOCKS and attn_params.attention_mask is not None and attn_params.seqlens is not None):
         sp = AttentionParams.create_attention_params("torch", True)
