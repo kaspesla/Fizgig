@@ -1263,6 +1263,7 @@ def export_clip(ffmpeg, job):
 # a NEW folder so the originals stay as they are. Each one gets what Add would give it at its start - real-time 24 fps,
 # its own size on the /32 grid, sound at the training rate - and its caption .txt comes along.
 
+FOLDER_OPENER = "open" if sys.platform == "darwin" else "xdg-open"      # shows a folder (Windows: os.startfile)
 VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".m4v", ".webm", ".mts", ".wmv")
 
 
@@ -1311,7 +1312,7 @@ def open_in_file_browser(path):
         if os.name == "nt":
             os.startfile(path)                                     # noqa: S606
         else:
-            subprocess.Popen(["xdg-open", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen([FOLDER_OPENER, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except Exception:
         pass
 
@@ -5053,7 +5054,7 @@ class Gizmo:
             if os.name == "nt":
                 os.startfile(d)                                     # noqa: S606
             else:
-                subprocess.Popen(["xdg-open", d], stdout=subprocess.DEVNULL,
+                subprocess.Popen([FOLDER_OPENER, d], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
         except Exception as exc:
             messagebox.showerror("Gizmo", f"Cannot open {d}\n\n{exc}")
@@ -5231,7 +5232,7 @@ class Gizmo:
             if os.name == "nt":
                 os.startfile(d)                                     # noqa: S606
             else:
-                subprocess.Popen(["xdg-open", d], stdout=subprocess.DEVNULL,
+                subprocess.Popen([FOLDER_OPENER, d], stdout=subprocess.DEVNULL,
                                  stderr=subprocess.DEVNULL)
         except Exception as exc:
             messagebox.showerror("Gizmo", f"Cannot open {d}\n\n{exc}")

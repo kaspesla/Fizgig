@@ -51,13 +51,27 @@ class CausalConv3d(nn.Conv3d):
     def forward(self, x):
         cp = self.causal_padding
         if sum(cp) == 0:
-            return super().forward(x)
+            return self._conv(x)
         # spatial reflect (H, W), then temporal causal front-zeros — unifies the reference's
         # single-frame and multi-frame paths (front-pad by 2*cp[0] zeros is numerically the
         # single-frame "causal_zero" optimization).
         x = F.pad(x, (cp[2], cp[2], cp[1], cp[1], 0, 0), mode="reflect")
         x = F.pad(x, (0, 0, 0, 0, cp[0] * 2, 0), mode="constant")
-        return super().forward(x)
+        return self._conv(x)
+
+    def _conv(self, x):
+        """The convolution itself. On a Mac it runs as one conv2d per step of the kernel through time, summed: the
+        same numbers, many times faster than MPS's own conv3d."""
+        if x.device.type != "mps":
+            return super().forward(x)
+        b, _, t, _, _ = x.shape
+        kt, (st, sh, sw) = self.kernel_size[0], self.stride
+        out = None
+        for k in range(kt):
+            frames = x[:, :, k:t - kt + 1 + k:st].transpose(1, 2).flatten(0, 1)      # [b * t', c, h, w]
+            y = F.conv2d(frames, self.weight[:, :, k], self.bias if k == 0 else None, stride=(sh, sw))
+            out = y if out is None else out.add_(y)
+        return out.unflatten(0, (b, -1)).transpose(1, 2)
 
 
 class TemporalIsolatedGroupNorm(nn.GroupNorm):

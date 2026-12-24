@@ -20,7 +20,10 @@ def _accel_as_on_the_checks_runner(request, monkeypatch):
         return
     mps = getattr(torch.backends, "mps", None)
     if mps is not None and mps.is_available():
-        monkeypatch.setattr(mps, "is_available", lambda: False)
+        def hidden():
+            return False
+        hidden.__wrapped__ = getattr(mps.is_available, "__wrapped__", mps.is_available)   # torch._dynamo reads it on import
+        monkeypatch.setattr(mps, "is_available", hidden)
 
 
 def pytest_configure(config):
