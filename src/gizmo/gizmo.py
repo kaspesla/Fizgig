@@ -167,10 +167,10 @@ def choose_model(root, last):
             win.destroy()
         row = tk.Frame(win, bg=COLORS["bg_deep"])
         row.pack(fill=tk.X, padx=20, pady=(10, 0))
-        b = tk.Button(row, text=m["name"], width=18, command=take, font=(FONT_FAMILY, 11, "bold"),
-                      bg=COLORS["accent"] if key == last else COLORS["bg_surface"], fg=COLORS["text_primary"],
-                      activebackground=COLORS["accent"], activeforeground=COLORS["text_primary"], relief=tk.FLAT,
-                      cursor="hand2", pady=6)
+        b = Button(row, text=m["name"], width=18, command=take, font=(FONT_FAMILY, 11, "bold"),
+                   bg=COLORS["accent"] if key == last else COLORS["bg_surface"], fg=COLORS["text_primary"],
+                   activebackground=COLORS["accent"], activeforeground=COLORS["text_primary"], relief=tk.FLAT,
+                   cursor="hand2", pady=6)
         b.pack(side=tk.LEFT)
         b.bind("<Return>", lambda _e, k=key: take(k))
         tk.Label(row, text=m["what"], font=(FONT_FAMILY, 10), bg=COLORS["bg_deep"],
@@ -981,6 +981,66 @@ COLORS = {
     "success": "#10B981", "warning": "#F59E0B", "error": "#EF4444",
 }
 FONT_FAMILY = "Segoe UI"
+
+
+class LabelButton(tk.Label):
+    """tk.Button for macOS, whose own Tk buttons are always drawn in the system's light grey: they ignore bg and keep
+    fg, so Gizmo's light text can't be read. A Label takes its colours. Clicks are bound to a tag of their own, as Tk's
+    Button does, so a button's own bindings (the recorder's hold) add to them instead of replacing them."""
+    TAG = "GizmoButton"
+
+    def __init__(self, parent, command=None, **kw):
+        kw.setdefault("takefocus", 1)
+        if kw["takefocus"]:                                          # a ring shows which button the keyboard is on
+            kw = {"highlightthickness": 2, "highlightbackground": parent.cget("bg"),
+                  "highlightcolor": COLORS["text_primary"], **kw}
+        super().__init__(parent, disabledforeground=COLORS["text_muted"], **kw)
+        self._command, self._pressed, self._over = command, False, False
+        self.bindtags((str(self), self.TAG) + self.bindtags()[1:])
+        if not self.bind_class(self.TAG):
+            for event, act in (("<Enter>", lambda b: b._light(True)), ("<Leave>", lambda b: b._light(False)),
+                               ("<ButtonPress-1>", lambda b: b._press()), ("<ButtonRelease-1>", lambda b: b._release()),
+                               ("<space>", lambda b: b.invoke())):
+                self.bind_class(self.TAG, event, lambda e, act=act: act(e.widget))
+
+    def _light(self, on):
+        self._over = on
+        if str(self["state"]) != tk.DISABLED:
+            self.configure(state=tk.ACTIVE if on else tk.NORMAL)
+
+    def _press(self):
+        self._pressed = str(self["state"]) != tk.DISABLED
+
+    def _release(self):
+        pressed, self._pressed = self._pressed, False
+        if pressed and self._over:                                   # let go outside the button: no click
+            self.invoke()
+
+    def invoke(self):
+        if self._command and str(self["state"]) != tk.DISABLED:
+            self._command()
+
+
+Button = LabelButton if sys.platform == "darwin" else tk.Button
+
+# Tk 8 on macOS reports the wheel and trackpad in lines (1, 2, ...), not Windows' 120 a notch, and sends many small
+# events; a line there is 15 px, as in Tk's own text box. Elsewhere 0: Tk's default, a tenth of the canvas a unit.
+WHEEL_IN_LINES = sys.platform == "darwin" and tk.TkVersion < 8.7
+SCROLL_STEP = 15 if WHEEL_IN_LINES else 0
+
+
+def wheel_units(delta):
+    """How many units a wheel event scrolls a canvas (down is positive)."""
+    return -delta if WHEEL_IN_LINES else int(-delta / 120)
+
+
+def touchpad_scroll(canvas, delta):
+    """Tk 9 sends a Mac's trackpad as an event of its own, <TouchpadScroll>: pixels, across in delta's high 16 bits and
+    down in its low 16 (tk::PreciseScrollDeltas)."""
+    dy = ((delta & 0xFFFF) ^ 0x8000) - 0x8000
+    height = canvas.bbox("all")[3]
+    if dy and height:
+        canvas.yview_moveto((canvas.canvasy(0) - dy) / height)
 
 PREVIEW_W, PREVIEW_H = 512, 288
 END_W, END_H = 320, 180
@@ -1949,13 +2009,13 @@ class Gizmo:
                 b.winfo_toplevel().focus_set()
             except tk.TclError:
                 pass
-        b = tk.Button(parent, text=text, command=_run_and_refocus,
-                      bg={"normal": COLORS["bg_hover"], "accent": COLORS["accent"]}[kind],
-                      fg=COLORS["text_primary"], takefocus=0,
-                      activebackground=COLORS["accent_hover"],
-                      activeforeground=COLORS["text_primary"],
-                      font=(FONT_FAMILY, 10, "bold" if kind == "accent" else "normal"),
-                      relief=tk.FLAT, bd=0, padx=pad, pady=7, cursor="hand2")
+        b = Button(parent, text=text, command=_run_and_refocus,
+                   bg={"normal": COLORS["bg_hover"], "accent": COLORS["accent"]}[kind],
+                   fg=COLORS["text_primary"], takefocus=0,
+                   activebackground=COLORS["accent_hover"],
+                   activeforeground=COLORS["text_primary"],
+                   font=(FONT_FAMILY, 10, "bold" if kind == "accent" else "normal"),
+                   relief=tk.FLAT, bd=0, padx=pad, pady=7, cursor="hand2")
         if tip:
             ToolTip(b, tip)
         return b
@@ -1967,7 +2027,7 @@ class Gizmo:
         shell = tk.Frame(self.root, bg=COLORS["bg_deep"])
         shell.pack(fill=tk.BOTH, expand=True)
         self._scroll_canvas = canvas = tk.Canvas(shell, bg=COLORS["bg_deep"],
-                                                 highlightthickness=0)
+                                                 highlightthickness=0, yscrollincrement=SCROLL_STEP)
         bar = ttk.Scrollbar(shell, orient=tk.VERTICAL, command=canvas.yview)
         body = tk.Frame(canvas, bg=COLORS["bg_deep"])
         self._scroll_window = canvas.create_window((0, 0), window=body, anchor="nw")
@@ -1979,8 +2039,12 @@ class Gizmo:
         canvas.bind("<Configure>",
                     lambda e: canvas.itemconfigure(self._scroll_window, width=e.width))
         self.root.bind_all("<MouseWheel>",
-                           lambda e: (canvas.yview_scroll(int(-e.delta / 120), "units")
+                           lambda e: (canvas.yview_scroll(wheel_units(e.delta), "units")
                                       if e.widget.winfo_toplevel() is self.root else None))
+        if tk.TkVersion >= 9:
+            self.root.bind_all("<TouchpadScroll>",
+                               lambda e: (touchpad_scroll(canvas, e.delta)
+                                          if e.widget.winfo_toplevel() is self.root else None))
 
         head = tk.Frame(body, bg=COLORS["bg_deep"])
         head.pack(fill=tk.X, padx=18, pady=(16, 12))
@@ -3029,12 +3093,12 @@ class Gizmo:
             for c in range(3):
                 where = "centre" if (r, c) == (1, 1) else (
                     rows[r] if c == 1 else cols[c] if r == 1 else f"{rows[r]} {cols[c]}")
-                b = tk.Button(place, text=arrows[r][c], width=2, takefocus=0,
-                              command=lambda cc=c, rr=r: self._place_crop(cc, rr),
-                              bg=COLORS["bg_hover"], fg=COLORS["text_primary"],
-                              activebackground=COLORS["accent_hover"],
-                              activeforeground=COLORS["text_primary"],
-                              font=(FONT_FAMILY, 9), relief=tk.FLAT, bd=0, cursor="hand2")
+                b = Button(place, text=arrows[r][c], width=2, takefocus=0,
+                           command=lambda cc=c, rr=r: self._place_crop(cc, rr),
+                           bg=COLORS["bg_hover"], fg=COLORS["text_primary"],
+                           activebackground=COLORS["accent_hover"],
+                           activeforeground=COLORS["text_primary"],
+                           font=(FONT_FAMILY, 9), relief=tk.FLAT, bd=0, cursor="hand2")
                 b.grid(row=r, column=c + 1, padx=1, pady=1)
                 ToolTip(b, f"Move the box to the {where} of the frame, flush with the edge. With "
                            "no box yet, the largest box at the shape goes there.")
@@ -5448,7 +5512,8 @@ class Gizmo:
 
         body = tk.Frame(win, bg=COLORS["bg_deep"])
         body.pack(fill=tk.BOTH, expand=True, padx=14, pady=(4, 0))
-        self._chop_canvas = tk.Canvas(body, bg=COLORS["bg_deep"], highlightthickness=0)
+        self._chop_canvas = tk.Canvas(body, bg=COLORS["bg_deep"], highlightthickness=0,
+                                      yscrollincrement=SCROLL_STEP)
         sb = ttk.Scrollbar(body, orient=tk.VERTICAL, command=self._chop_canvas.yview)
         self._chop_canvas.configure(yscrollcommand=sb.set)
         sb.pack(side=tk.RIGHT, fill=tk.Y)
@@ -5460,7 +5525,9 @@ class Gizmo:
         # Bound on the Toplevel, not bind_all: events from the cards bubble up to their own
         # toplevel, and the main window's wheel stays the main window's.
         win.bind("<MouseWheel>", lambda e: self._chop_canvas.yview_scroll(
-            -1 if e.delta > 0 else 1, "units"))
+            wheel_units(e.delta) if WHEEL_IN_LINES else -1 if e.delta > 0 else 1, "units"))
+        if tk.TkVersion >= 9:
+            win.bind("<TouchpadScroll>", lambda e: touchpad_scroll(self._chop_canvas, e.delta))
         win.bind("<Button-4>", lambda _e: self._chop_canvas.yview_scroll(-1, "units"))
         win.bind("<Button-5>", lambda _e: self._chop_canvas.yview_scroll(1, "units"))
 
@@ -6013,11 +6080,11 @@ class GizmoRecorder:
 
         # 2. the hold button. Press/release bindings, NOT command — and NOT app._button,
         # whose focus-return wrapper would fight the hold.
-        self.rec_btn = tk.Button(inner, text="🎙  HOLD to record  (or hold R)",
-                                 font=(FONT_FAMILY, 13, "bold"), bg=COLORS["bg_hover"],
-                                 fg=COLORS["text_primary"], activebackground="#B91C1C",
-                                 activeforeground=COLORS["text_primary"], relief=tk.FLAT,
-                                 bd=0, padx=24, pady=16, cursor="hand2", takefocus=0)
+        self.rec_btn = Button(inner, text="🎙  HOLD to record  (or hold R)",
+                              font=(FONT_FAMILY, 13, "bold"), bg=COLORS["bg_hover"],
+                              fg=COLORS["text_primary"], activebackground="#B91C1C",
+                              activeforeground=COLORS["text_primary"], relief=tk.FLAT,
+                              bd=0, padx=24, pady=16, cursor="hand2", takefocus=0)
         self.rec_btn.pack(fill=tk.X, pady=(12, 6))
         ToolTip(self.rec_btn,
                 "Hold while you speak, release when the sentence ends — no need to rush "
