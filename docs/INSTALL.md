@@ -131,13 +131,15 @@ Linux ROCm cache scripts import `fizgig.rocm.cache_exit` only when `FIZGIG_GPU_B
 
 ### macOS (Apple Silicon — experimental)
 
-Krea 2 trains on an Apple Silicon Mac's graphics (PyTorch's MPS), and Klein 9B, MOSS-Image, MiniMax H3 and MiniMax H3 Image have their code ready for it (not yet tried on a real run); the other models are being brought over one at a time. The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
+Krea 2 and MiniMax H3 (photos and video clips) train on an Apple Silicon Mac's graphics (PyTorch's MPS), and Klein 9B, MOSS-Image and MiniMax H3 Image have their code ready for it (not yet tried on a real run); the other models are being brought over one at a time. The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
 
 - **Memory is shared** with the rest of the Mac, so there is no block swap. Fizgig counts what Metal lets one app use (about three quarters of the RAM) less what other apps hold right now. Krea 2 at bf16 took about 28 GB at 512 px on an M3 Max (128 GB).
 - **Auto picks bf16** (Klein: your Base file as it is; BFL's fp8 file is turned into bf16 layer by layer as it runs). MiniMax H3 and H3 Image have no bf16 choice: Auto picks int8 (their int8 runs as bf16 maths on the stored codes, so it isn't the slow path), or HQQ for a file int8 can't load.
 - **NF4 works on a Mac** with bitsandbytes 0.49 or newer (its Apple Silicon backend; the installer's version has it). It runs on the Mac's graphics at about bf16's speed with a quarter of the weights' memory, so on a Mac with less memory Auto picks NF4 when bf16 (H3 Image: int8) won't fit, and you can pick it yourself. H3's text encoder is NF4-quantized on a Mac too. int8 runs, but about 10× slower than bf16 (except H3's), so it is only used when you pick it.
 - **8-bit optimizers** (AdamW8bit and the rest of bitsandbytes') train as AdamW with fp32 state instead, and the log says so. **Compile Blocks** stays off (Triton is NVIDIA / AMD only).
+- **Gizmo** needs Tk, which Homebrew packages apart from Python: `brew install python-tk@3.12` (python.org's Python has it).
 - Krea 2 measured 10.8 s a step at 512 px on an M3 Max.
+- MiniMax H3 at int8 measured about 5 s a step at 512 px on an M3 Max (128 GB), over a mix of 22-frame clips and stills, with a 51 GB peak. Caching a 22-frame clip took about 18 s.
 
 ### Linux / macOS (NVIDIA CUDA)
 

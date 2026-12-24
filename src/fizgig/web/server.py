@@ -5839,11 +5839,11 @@ class Handler(BaseHTTPRequestHandler):
 
 def _tk_help() -> str:
     """What to install when this Python has no Tk (Gizmo is a Tkinter window)."""
+    v = f"{sys.version_info.major}.{sys.version_info.minor}"
     if sys.platform == "darwin":
-        return "In a terminal: brew install python-tk, then click Open Gizmo again."
+        return f"In a terminal: brew install python-tk@{v}, then click Open Gizmo again."
     if os.name == "nt":
         return "Run the Fizgig installer again (repair), then click Open Gizmo again."
-    v = f"{sys.version_info.major}.{sys.version_info.minor}"
     return (f"In a terminal: sudo apt install python3-tk (or python{v}-tk) on Ubuntu / Debian, "
             "sudo dnf install python3-tkinter on Fedora, sudo pacman -S tk on Arch. Then click Open Gizmo again.")
 

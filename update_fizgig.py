@@ -418,7 +418,7 @@ def main():
 
 def linux_tk_note():
     """Gizmo is a Tkinter window; a distro's Python has no Tk until its package is installed (install_fizgig.py's
-    check_linux_tk). Pip can't install it, so say which package. Never fails the update."""
+    check_tk). Pip can't install it, so say which package. Never fails the update."""
     if os.environ.get("RUNPOD_POD_ID"):
         return
     if subprocess.run([PY, "-c", "import tkinter; tkinter.Tcl()"], capture_output=True).returncode == 0:
