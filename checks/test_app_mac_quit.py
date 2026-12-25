@@ -34,3 +34,19 @@ def test_a_mac_asks_the_window_itself(monkeypatch):
 def test_other_systems_ask_pywebview(monkeypatch, system):
     monkeypatch.setattr(aw.sys, "platform", system)
     assert aw._closing_url(Window()) == aw._closing_confirm(Window(), "", "") == "asked pywebview"
+
+
+@pytest.mark.skipif(aw.sys.platform != "darwin", reason="WebKit's page process")
+def test_a_page_macos_ended_is_loaded_again(monkeypatch):
+    from PyObjCTools import AppHelper
+    cocoa = pytest.importorskip("webview.platforms.cocoa")
+    later = []
+    monkeypatch.setattr(AppHelper, "callLater", lambda delay, act: later.append(act))
+    monkeypatch.setattr(aw, "_log", lambda msg: None)
+    aw._reload_dead_page()
+    delegate = cocoa.BrowserView.BrowserDelegate.alloc().init()
+    assert delegate.respondsToSelector_("webViewWebContentProcessDidTerminate:")
+    page = types.SimpleNamespace(reload=lambda: None)
+    for _ in range(3):                                        # every time, not once
+        delegate.webViewWebContentProcessDidTerminate_(page)
+    assert later == [page.reload] * 3

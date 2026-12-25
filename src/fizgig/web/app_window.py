@@ -539,6 +539,21 @@ def _closing_confirm(window, title, text):
     return view.display_confirmation_dialog(view.localization["global.ok"], view.localization["global.cancel"], text)
 
 
+def _reload_dead_page():
+    """macOS: short of memory (a big run), it ends the process that draws the window's page. WebKit loads the page again
+    once by itself, then gives up if that ends too: a white window from then on, the run still training behind it. So
+    load it again here, a moment later, every time."""
+    if sys.platform != "darwin":
+        return
+    from PyObjCTools import AppHelper
+    from webview.platforms.cocoa import BrowserView
+
+    def webViewWebContentProcessDidTerminate_(self, webview):
+        _log("[app] macOS ended the window's page (the Mac is short of memory?) - loading it again")
+        AppHelper.callLater(2, webview.reload)
+    BrowserView.BrowserDelegate.webViewWebContentProcessDidTerminate_ = webViewWebContentProcessDidTerminate_
+
+
 def _stop(proc):
     if proc is None or proc.poll() is not None:
         return
@@ -893,6 +908,7 @@ def main():
             raise RuntimeError(why)
         _unhook_requests()
         _downloads_remember_folder()
+        _reload_dead_page()
         # clips decode on the CPU in this window: the first clip played froze the window (pointer included) while
         # WebView2 brought up the GPU's video decoder, on more than one machine; Fizgig's previews are small clips
         # the CPU decodes with ease. (pywebview's own flag is kept: this variable stands in for its arguments.)
