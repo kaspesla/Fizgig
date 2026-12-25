@@ -73,3 +73,22 @@ def test_off_by_default_on_windows(monkeypatch):
             json = lambda self, d: out.update(d)
         server.Handler._native_pick(H(), {"path": [""], "dir": ["1"]})
         assert bool(seen) == called and out == ({"cancelled": True} if called else {"unavailable": True})
+
+
+def test_macos_opens_its_own_panel_without_tk(monkeypatch, tmp_path):
+    """Tk's dialog hung off the screen's corner on a Mac, with a second Python in the Dock."""
+    import json
+    monkeypatch.setattr(native_pick.sys, "platform", "darwin")
+    monkeypatch.setattr(native_pick, "_avail", None)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda *a: None)       # no tkinter
+    seen = []
+    class R: stdout = json.dumps({"path": str(tmp_path)}) + "\n"
+    monkeypatch.setattr(native_pick.subprocess, "run", lambda cmd, **k: seen.append(cmd) or R)
+    assert native_pick.pick(str(tmp_path), True) == {"path": os.path.normpath(str(tmp_path))}
+    assert seen[0][:3] == ["/usr/bin/osascript", "-l", "JavaScript"] and json.loads(seen[0][-1])["dir"] is True
+
+
+def test_other_systems_keep_tk(monkeypatch):
+    for name in ("win32", "linux"):
+        monkeypatch.setattr(native_pick.sys, "platform", name)
+        assert native_pick._command("{}") == [native_pick.sys.executable, "-c", native_pick._SCRIPT, "{}"]

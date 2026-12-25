@@ -2,6 +2,8 @@
 
 tkinter's dialog runs in a fresh `python -c` (its own main thread, nothing left over in the server), with a hidden,
 topmost root so the window comes up in front. No tkinter or no screen: unavailable, and the page uses its own picker.
+On macOS the window is the system's own panel, through osascript: Tk hangs its dialog on the hidden root, off the
+screen's corner where it can't be moved, and puts a second Python in the Dock.
 """
 import json
 import os
@@ -30,16 +32,46 @@ root.destroy()
 print(json.dumps({"path": p or ""}))
 """
 
+# the same arguments and answer as _SCRIPT; an accessory app has no Dock icon
+_MAC_SCRIPT = r"""
+ObjC.import("AppKit");
+function run(argv) {
+  const a = JSON.parse(argv[0]);
+  const app = $.NSApplication.sharedApplication;
+  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+  const p = a.save ? $.NSSavePanel.savePanel : $.NSOpenPanel.openPanel;
+  p.message = a.title;
+  p.canCreateDirectories = true;
+  if (a.start) p.directoryURL = $.NSURL.fileURLWithPath(a.start);
+  if (a.save) {
+    if (a.ext) { p.allowedFileTypes = [a.ext.slice(1)]; p.allowsOtherFileTypes = true; }
+    p.nameFieldStringValue = a.save;
+  } else {
+    p.canChooseDirectories = a.dir;
+    p.canChooseFiles = !a.dir;
+  }
+  app.activateIgnoringOtherApps(true);
+  const ok = p.runModal == $.NSModalResponseOK;
+  return JSON.stringify({path: ok ? ObjC.unwrap(p.URL.path) : ""});
+}
+"""
+
 _avail = None
 
 
+def _command(args):
+    if sys.platform == "darwin":
+        return ["/usr/bin/osascript", "-l", "JavaScript", "-e", _MAC_SCRIPT, args]
+    return [sys.executable, "-c", _SCRIPT, args]
+
+
 def available():
-    """tkinter is here and there is a screen to show it on (checked once, cheaply)."""
+    """tkinter is here and there is a screen to show it on (checked once, cheaply). macOS doesn't need tkinter."""
     global _avail
     if _avail is None:
         try:
             import importlib.util
-            ok = importlib.util.find_spec("tkinter") is not None
+            ok = sys.platform == "darwin" or importlib.util.find_spec("tkinter") is not None
         except Exception:
             ok = False
         if ok and sys.platform.startswith("linux") and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
@@ -74,7 +106,7 @@ def pick(start="", dir_only=True, title="", save=""):
                        "title": title or ("Choose a folder" if dir_only else "Choose a file")})
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        r = subprocess.run([sys.executable, "-c", _SCRIPT, args], capture_output=True, text=True,
+        r = subprocess.run(_command(args), capture_output=True, text=True,
                            timeout=3600, creationflags=flags)
         out = json.loads((r.stdout or "").strip().splitlines()[-1])
     except Exception:
