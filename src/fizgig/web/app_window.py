@@ -512,6 +512,33 @@ def quit_text(busy) -> str:
             f"Cancel: keep Fizgig open and training.")
 
 
+def _mac_view(window):
+    """macOS: pywebview's own object for the window, else None. The closing handlers run on the main thread, and
+    pywebview answers get_current_url and create_confirmation_dialog there by queueing them for that same thread and
+    waiting: Quit hung. This object allows the same asks directly."""
+    if sys.platform != "darwin":
+        return None
+    from webview.platforms.cocoa import BrowserView
+    return BrowserView.instances.get(window.uid)
+
+
+def _closing_url(window):
+    """The page the window is on, asked from a closing handler."""
+    view = _mac_view(window)
+    if view is None:
+        return window.get_current_url()
+    url = str(view.webview.URL() or "")
+    return "" if url == "about:blank" else url
+
+
+def _closing_confirm(window, title, text):
+    """An OK / Cancel question, asked from a closing handler."""
+    view = _mac_view(window)
+    if view is None:
+        return window.create_confirmation_dialog(title, text)
+    return view.display_confirmation_dialog(view.localization["global.ok"], view.localization["global.cancel"], text)
+
+
 def _stop(proc):
     if proc is None or proc.poll() is not None:
         return
@@ -1057,7 +1084,7 @@ def main():
             except Exception:
                 pass
             try:
-                cur = inst.get_current_url() if inst is not None else window.get_current_url()
+                cur = inst.get_current_url() if inst is not None else _closing_url(window)
                 cur = cur or ""
                 _remember_last("" if _is_local(cur, port) else cur.split("#")[0])
             except Exception:
@@ -1076,7 +1103,7 @@ def main():
             if not busy.get("training"):
                 return True
             name = busy.get("lora") or "A run"
-            if not window.create_confirmation_dialog(f"Quit while {name} is training?", quit_text(busy)):
+            if not _closing_confirm(window, f"Quit while {name} is training?", quit_text(busy)):
                 return False                              # stay open
             try:
                 req = urllib.request.Request(f"http://127.0.0.1:{port}/api/app/stop_run", data=b"{}", method="POST",
