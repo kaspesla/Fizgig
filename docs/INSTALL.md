@@ -139,7 +139,7 @@ Krea 2 and MiniMax H3 (photos and video clips) train on an Apple Silicon Mac's g
 - **8-bit optimizers** (AdamW8bit and the rest of bitsandbytes') train as AdamW with fp32 state instead, and the log says so. **Compile Blocks** stays off (Triton is NVIDIA / AMD only).
 - **Gizmo** needs Tk, which Homebrew packages apart from Python: `brew install python-tk@3.12` (python.org's Python has it).
 - Krea 2 measured 10.8 s a step at 512 px on an M3 Max.
-- MiniMax H3 at int8 measured about 5 s a step at 512 px on an M3 Max (128 GB), over a mix of 22-frame clips and stills, with a 51 GB peak. Caching a 22-frame clip took about 18 s.
+- MiniMax H3 at int8 measured about 5 s a step at 512 px on an M3 Max (128 GB), over a mix of 22-frame clips and stills, with a 51 GB peak. Caching a 22-frame clip took about 18 s. 73-frame clips at the same size (with their stills) took about 15 s a step, with a 62 GB peak.
 
 ### Linux / macOS (NVIDIA CUDA)
 

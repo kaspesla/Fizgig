@@ -479,6 +479,9 @@ def h3_attention(q, k, v):
             if s > _BF16_SDPA["max_s"]:
                 return F.scaled_dot_product_attention(
                     q.half(), k.half(), v.half()).to(q.dtype)
+    if q.device.type == "mps" and torch.is_grad_enabled():      # training on a Mac: PyTorch's keeps every layer's tables
+        from fizgig.modules import mps_attention
+        return mps_attention.attention(q, k, v)
     return F.scaled_dot_product_attention(q, k, v)
 
 
