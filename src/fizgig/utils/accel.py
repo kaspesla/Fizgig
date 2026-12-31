@@ -48,6 +48,12 @@ def device(index: Optional[int] = None) -> torch.device:
     return torch.device(b)
 
 
+def device_type() -> str:
+    """The card's device string for code that plans for a card without looking for one ("cuda" also when there is none:
+    the load then says so): "mps" on a Mac, else "cuda"."""
+    return "mps" if is_mps() else "cuda"
+
+
 def device_name() -> str:
     """What the card is called, e.g. "NVIDIA GeForce RTX 5090" or "Apple M3 Max"."""
     b = backend()

@@ -78,6 +78,8 @@ def optimized_attention(q, k, v, heads, mask=None, skip_reshape=False, skip_outp
 
 def rope(pos, dim, theta):
     assert dim % 2 == 0
+    if pos.device.type == "mps":      # MPS has no float64: worked out on the CPU, the same numbers as on other cards
+        return rope(pos.cpu(), dim, theta).to(pos.device)
     scale = torch.linspace(0, (dim - 2) / dim, steps=dim // 2, dtype=torch.float64, device=pos.device)
     omega = 1.0 / (theta ** scale)
     out = torch.einsum("...n,d->...nd", pos.to(dtype=torch.float32), omega)

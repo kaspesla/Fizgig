@@ -12,6 +12,7 @@
 * VAE: the FLUX.1 autoencoder, latents = (z - 0.1159) * 0.3611
 """
 import torch
+from fizgig.utils import accel
 
 HELPER = "Tongyi-MAI/Z-Image-Turbo"               # tokenizer (helper_files)
 MAX_TOKENS = 512
@@ -66,8 +67,8 @@ class TextEncoder:
     def unload(self):
         self.model.to("cpu")
         del self.model
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
 
 def load_vae(path, device, dtype=torch.float32, config=HELPER):

@@ -232,7 +232,8 @@ if __name__ == "__main__":        # the subprocess: [family, precision, blocks_t
     fam, precision, swap, mp, batch = (argv[1:5] + ["1"]) if fitting else argv[:5]
     tail = argv[5:] if fitting else argv[5:]
     run = json.loads(tail[0]) if tail else None      # an own_plan family's run_for()
-    if not torch.cuda.is_available():
+    from fizgig.utils import accel
+    if not accel.is_available():
         print("null")
         raise SystemExit
     desc = get(fam)

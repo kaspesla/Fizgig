@@ -169,11 +169,12 @@ def _attention(q, k, v, key_mask=None):
 
 # ---- conditioning ---------------------------------------------------------------------------------------------------
 def _timestep_features(t, dim=256, max_period=10000):
-    """The lite profile's sinusoid: FP64 frequencies where the device has them, cos then sin."""
+    """The lite profile's sinusoid: FP64 frequencies, cos then sin."""
+    if t.device.type == "mps":        # no float64 there: the CPU's, the same numbers as on other cards
+        return _timestep_features(t.cpu(), dim, max_period).to(t.device)
     half = dim // 2
-    dt = torch.float64 if t.device.type not in ("mps",) else torch.float32
-    freqs = torch.exp(-math.log(max_period) * torch.arange(half, dtype=dt, device=t.device) / half)
-    ang = t.to(dt)[:, None] * freqs[None]
+    freqs = torch.exp(-math.log(max_period) * torch.arange(half, dtype=torch.float64, device=t.device) / half)
+    ang = t.double()[:, None] * freqs[None]
     return torch.cat((ang.cos(), ang.sin()), dim=-1).float()
 
 

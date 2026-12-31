@@ -161,7 +161,7 @@ def load_base(driver, path, device, precision="bf16", blocks_to_swap=0, supports
               ring_size=2):
     """The family's DiT at `precision`, optionally block-swapped. NF4 cannot swap (its weights are not .weight), so
     swap is dropped for it; a family whose driver has no block swap ignores the request. Returns (dit, swapped)."""
-    swap = int(blocks_to_swap or 0)
+    swap = 0 if accel.is_mps() else int(blocks_to_swap or 0)      # a Mac: memory is shared, nothing to stream it from
     # a driver's own load streams blocks too, and a training run's blocks are run again in the backward pass
     kw = ({"supports_backward": supports_backward}
           if "supports_backward" in inspect.signature(driver.load_planned).parameters else {})

@@ -26,6 +26,7 @@ import torch
 import torch.nn.functional as F
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -123,9 +124,10 @@ def apg(cond, uncond, scale, momentum, norm_threshold=2.5):
     momentum.update(cond - uncond)
     diff = momentum.average
     diff = diff * torch.minimum(torch.ones_like(diff), norm_threshold / diff.norm(p=2, dim=1, keepdim=True))
-    c = F.normalize(cond.double(), dim=1)
-    d = diff.double()
-    orthogonal = (d - (d * c).sum(dim=1, keepdim=True) * c).to(cond.dtype)
+    # float64, as the reference; MPS has none, so on a Mac this small step runs on the CPU
+    wide = (lambda x: x.cpu().double()) if cond.device.type == "mps" else torch.Tensor.double
+    c, d = F.normalize(wide(cond), dim=1), wide(diff)
+    orthogonal = (d - (d * c).sum(dim=1, keepdim=True) * c).to(cond.device, cond.dtype)
     return cond + (scale - 1) * orthogonal
 
 
@@ -186,8 +188,8 @@ class _TextEncoder:
     def unload(self):
         self.model.to("cpu")
         del self.model
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
 
 class AceStepDriver(FamilyDriver):

@@ -21,6 +21,7 @@ import torch
 import torch.nn.functional as F
 
 from fizgig.families.driver import FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
+from fizgig.utils import accel
 
 DTYPE = torch.bfloat16
 HELPER = "circlestone-labs/Anima-Base-v1.0-Diffusers"   # tokenizers + the Qwen3 config (helper_files)
@@ -110,8 +111,8 @@ class _TextEncoder:
     def unload(self):
         self.model.to("cpu")
         del self.model
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
 
 class AnimaDriver(FamilyDriver):
@@ -370,11 +371,11 @@ class AnimaDriver(FamilyDriver):
         from fizgig.families import quant
         if not (torch.cuda.is_available() and torch.device(device).type == "cuda"):
             return None
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         if quant.free_vram_gb() >= self._TURBO_INT8_GB + self._PREVIEW_ROOM_GB:
             return None
         quant.move(dit, "cpu")
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return "cpu"
 
     def load_preview_checkpoint(self, path, device, int8=False):

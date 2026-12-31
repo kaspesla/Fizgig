@@ -17,6 +17,7 @@ import torch.nn.functional as F
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
 from fizgig.flux3 import sampling as S
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -86,14 +87,17 @@ class Flux3Driver(FamilyDriver):
         """Stream all but two of the training model's single blocks so the distilled fits beside it. An NF4 base
         cannot stream: left as it is (token None), or on a card that can't hold the INT8 distilled's resident part
         and a render beside it, parked on the CPU for the round (token 0; unpark moves it back). Measured on a
-        simulated 10 GB card: left resident, the second preview ran out of memory."""
+        simulated 10 GB card: left resident, the second preview ran out of memory. On a Mac the card's memory is the
+        Mac's, so streaming or parking frees nothing: left as it is."""
+        if accel.is_mps():
+            return None
         if getattr(dit, "_nf4_quantized", False):
             from fizgig.families import quant
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             if quant.free_vram_gb() >= 8.0:   # INT8 distilled ~5.5 GB + a 1024 px render and decode
                 return None
             quant.move(dit, "cpu")
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             return 0
         orig = int(dit.blocks_to_swap or 0)
         dit.enable_block_swap(len(dit.single_blocks) - 2, torch.device(device), True)
@@ -105,7 +109,7 @@ class Flux3Driver(FamilyDriver):
         it fits with room for the render, else INT8, else INT8 with blocks streamed (forward-only)."""
         import os
         from fizgig.families import quant
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         free = quant.free_vram_gb()       # FIZGIG_SIM_VRAM_GB: the simulated card's
         size = os.path.getsize(path) / 1024 ** 3
         room = 4.0                          # 1024 px render + VAE decode
@@ -183,7 +187,7 @@ class Flux3Driver(FamilyDriver):
             xt, ids = xt[keep], ids[keep]
         packed = S.pack([[S.text_item(cond["tokens"], device), ref, (xt, ids)]])
         packed.timesteps["image"].fill_(t)
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=xt.is_cuda):
+        with torch.autocast(xt.device.type, dtype=torch.bfloat16, enabled=accel.is_gpu(xt.device)):
             if dit.flow_map:   # a distilled DiT predicts the jump to a target time; training uses the Base
                 raise RuntimeError("Flux 3 trains on the Base checkpoint, not the distilled one")
             return dit(packed)
@@ -255,7 +259,7 @@ class Flux3Driver(FamilyDriver):
                          for c, xt in zip(cond["items"], xts)])
         for (a, b), (t, _) in zip(packed.mode_indices["image"], ts):
             packed.timesteps["image"][a:b] = t
-        with torch.autocast("cuda", dtype=torch.bfloat16, enabled=latents.is_cuda):
+        with torch.autocast(latents.device.type, dtype=torch.bfloat16, enabled=accel.is_gpu(latents.device)):
             if dit.flow_map:
                 raise RuntimeError("Flux 3 trains on the Base checkpoint, not the distilled one")
             pred = dit(packed)

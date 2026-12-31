@@ -50,6 +50,7 @@ from fizgig.krea2.safetensors_utils import MemoryEfficientSafeOpen
 from fizgig.minimax.convrot import parse_comfy_quant
 from fizgig.sensenova import branches, loader, prompts, sampling, text_model
 from fizgig.sensenova.int8_resident import keep_convrot
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -226,7 +227,7 @@ def _compute_device(dit, default):
     noise a render starts from is CPU float32 by house convention (``initial_noise``). A CPU-only
     process (the checks) has no card-resident parameter, and there the default is the right answer.
     """
-    return next((p.device for p in dit.parameters() if p.device.type == "cuda"), default)
+    return next((p.device for p in dit.parameters() if accel.is_gpu(p.device)), default)
 
 
 class SenseNovaU16Driver(FamilyDriver):

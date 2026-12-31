@@ -16,6 +16,7 @@ import threading
 import traceback
 
 import torch
+from fizgig.utils import accel
 
 EV = "@@EV "
 _out_lock = threading.Lock()
@@ -50,6 +51,8 @@ def _fit_swap(desc, dit_path, only_if_short_gb=None):
     """Block swap sized to this card: the fewest streamed blocks that leave room for the int8 model and a render up to
     2560. only_if_short_gb: only when the model plus that much doesn't fit (else Studio's own Auto). Free memory counts
     what this process already holds (a model loaded before)."""
+    if accel.is_mps():                           # memory is shared: nothing to stream it from
+        return 0
     from fizgig.families.quant import free_vram_gb, swap_blocks_for
     try:
         drv = desc.load_driver()
@@ -57,7 +60,7 @@ def _fit_swap(desc, dit_path, only_if_short_gb=None):
         cap = drv.max_blocks_to_swap()
         free = free_vram_gb()
         if not os.environ.get("FIZGIG_SIM_VRAM_GB", "").strip():   # the simulated figure already counts it
-            free += torch.cuda.memory_reserved() / 1024 ** 3
+            free += accel.memory_reserved() / 1024 ** 3
     except Exception:                            # noqa: BLE001 - no file, no card: Studio's own Auto stands
         return _auto_swap()
     if only_if_short_gb is not None and free >= gb + only_if_short_gb:
@@ -97,6 +100,7 @@ def cmd_load(c):
     else:
         plan["preview_sampling"] = None
     auto_swap = str(plan.get("blocks_to_swap", "")).lower().startswith("auto")
+    plan["device"] = accel.device_type()
     if auto_swap and not (torch.version.hip and desc.key == "krea2"):
         plan["blocks_to_swap"] = _auto_swap()
     with _engine_lock:
@@ -246,7 +250,7 @@ def _render(c):
             # every model (pictures and songs as clips): the render's cached memory goes back to the card between
             # renders, the model staying loaded - room for whatever else runs beside Studio
             import torch
-            torch.cuda.empty_cache()
+            accel.empty_cache()
     except Exception as e:
         if _aborted(e):
             emit(ev="aborted", gen=gen)
@@ -363,8 +367,8 @@ def _render_clips(eng, desc, st, c, out, gen):
     spec = getattr(desc, "clip_spec", None)
     fps, rate = (spec.fps, spec.audio_rate) if spec is not None else (24, 32000)
     import torch
-    torch.cuda.reset_peak_memory_stats()
-    rest = torch.cuda.memory_allocated() / 2**30
+    accel.reset_peak_memory_stats()
+    rest = accel.memory_allocated() / 2**30
     lb = v.get("loop_back")
     if lb:
         # Continue / Loop back: the clip in the Tweaked pane gets a new clip after it on this prompt, starting on
@@ -386,7 +390,7 @@ def _render_clips(eng, desc, st, c, out, gen):
         png = os.path.join(out, f"tweaked_{gen}.png")
         paths = {"baseline": "", "baseline_media": "", "tweaked": png,
                  "tweaked_media": _write_clip(tweak, png, os.path.join(out, f"tweaked_{gen}.mp4"), fps, rate)}
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return paths, None
     up = v.get("upscale") if hasattr(eng, "upscale_clip") else None
 
@@ -406,7 +410,7 @@ def _render_clips(eng, desc, st, c, out, gen):
                                turbo_strength=opts["turbo_strength"])
         print(f"[studio] upscale to {big['upscaled'][0]}x{big['upscaled'][1]}, denoise {big['upscaled'][2]}, "
               f"{big['upscaled'][3]} step(s), {big['upscaled'][4]} section(s): peak "
-              f"{torch.cuda.max_memory_allocated() / 2**30:.2f} GB allocated (base {getattr(eng, 'base_plan', None)})",
+              f"{accel.max_memory_allocated() / 2**30:.2f} GB allocated (base {getattr(eng, 'base_plan', None)})",
               flush=True)
         return big
 
@@ -492,7 +496,7 @@ def _render_clips(eng, desc, st, c, out, gen):
             p = os.path.join(out, f"{pane}_{gen}.png")
             paths[pane], paths[pane + "_media"] = p, _write_clip(clip, p, os.path.join(out, f"{pane}_{gen}.mp4"), fps,
                                                                  rate)
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return paths, None
 
     if up and str(up.get("which")) == "video" and (up.get("preview") or up.get("now")):
@@ -522,7 +526,7 @@ def _render_clips(eng, desc, st, c, out, gen):
             p = os.path.join(out, f"{pane}_{gen}.png")
             paths[pane], paths[pane + "_media"] = p, _write_clip(clip, p, os.path.join(out, f"{pane}_{gen}.mp4"), fps,
                                                                  rate)
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return paths, None
     if up and up.get("now"):
         # Upscale now: the clips in the panes, as they were rendered, made again larger. The kept clips stay the ones
@@ -533,7 +537,7 @@ def _render_clips(eng, desc, st, c, out, gen):
         shown = last.get("shown") or last["clip"]       # after Loop back: the clip with its return (no Baseline then)
         paths = up_panes(shown, last.get("base") if shown is last["clip"] else None, last["width"], last["height"],
                          last["base_frames"])
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return paths, None
     same = _clip_same_as_baseline(eng, st)
     # only the panes on screen render (the page's arrows): Baseline hidden, with something moved, no Baseline clip
@@ -562,15 +566,15 @@ def _render_clips(eng, desc, st, c, out, gen):
         S["last_clip"] = None                           # Continue / Upscale work on a Tweaked clip: none on screen
         if up and up.get("auto") and base is not None and str(up.get("which") or "tweaked") != "tweaked":
             paths = up_panes(None, base, width, height, frames)
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         return paths, None
     if tweak is None:                                   # the Baseline plays while the Tweaked clip renders
         if base is not None:
             emit(ev="baseline_ready", gen=gen, baseline=paths["baseline"], baseline_media=paths["baseline_media"])
         tweak = eng.render_clip(st, cache=None, **opts, **early)
     print(f"[studio] clip {width}x{height} x{frames}, {len(st.keyframes or [])} keyframe(s), "
-          f"{len(st.references or [])} reference(s): peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GB allocated, "
-          f"{torch.cuda.max_memory_reserved() / 2**30:.2f} GB reserved, from {rest:.2f} GB at rest "
+          f"{len(st.references or [])} reference(s): peak {accel.max_memory_allocated() / 2**30:.2f} GB allocated, "
+          f"{accel.max_memory_reserved() / 2**30:.2f} GB reserved, from {rest:.2f} GB at rest "
           f"(base {getattr(eng, 'base_plan', None)})", flush=True)
     png = os.path.join(out, f"tweaked_{gen}.png")
     paths["tweaked"], paths["tweaked_media"] = png, _write_clip(tweak, png, os.path.join(out, f"tweaked_{gen}.mp4"),
@@ -584,7 +588,7 @@ def _render_clips(eng, desc, st, c, out, gen):
     # hand the render's cached memory back (the model stays loaded): the page plays these clips next, and a card the
     # worker leaves full - Vimoo bf16 + the decode's cache held 30.5 of 32 GB - gives the video decode and the desktop
     # compositor nothing, which with Windows' DWM over-committed froze the whole PC on play (6 Nov 2026)
-    torch.cuda.empty_cache()
+    accel.empty_cache()
     return paths, None                  # no No-LoRA clip: a third H3 render was too slow (ACE-Step's song keeps one)
 
 
@@ -799,6 +803,7 @@ def _plan_for(desc, plan):
         plan["preview_sampling"] = ck[1] if ck else None
     else:
         plan["preview_sampling"] = None
+    plan["device"] = accel.device_type()
     if str(plan.get("blocks_to_swap", "")).lower().startswith("auto") and not (torch.version.hip and desc.key == "krea2"):
         plan["blocks_to_swap"] = _auto_swap()
     return plan
@@ -1219,7 +1224,7 @@ def cmd_reset(_c):
         import gc
         import torch
         gc.collect()
-        torch.cuda.empty_cache()
+        accel.empty_cache()
     except Exception:
         pass
     emit(ev="reset")
@@ -1241,7 +1246,7 @@ def cmd_map(c):
             emit(ev="status", text="Making the maps…")
             res = eng.lora_map(_state(c["state"]), pic, trigger=c.get("trigger") or "", blocks=bool(c.get("blocks")))
             import torch
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         emit(ev="map", gen=gen, rid=c.get("rid"), with_blocks=bool(c.get("blocks")), **res)
         emit(ev="status", text="Ready.")
     except Exception as e:

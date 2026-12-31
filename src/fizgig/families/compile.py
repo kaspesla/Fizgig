@@ -6,6 +6,7 @@ import os
 import time
 
 import torch
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -143,7 +144,7 @@ def _compile_works() -> bool:
     try:
         f = torch.compile(lambda x: (x * 2.0).sin() + 1.0)
         f(torch.randn(64, device="cuda"))
-        torch.cuda.synchronize()
+        accel.synchronize()
         _COMPILE_WORKS = True
     except Exception as e:
         msg = str(e).strip().splitlines()

@@ -56,6 +56,8 @@ def timestep_embedding(t: Tensor, dim: int = 256, max_period: int = 10000) -> Te
 
 
 def rope(pos: Tensor, dim: int, theta: int) -> Tensor:
+    if pos.device.type == "mps":      # MPS has no float64: worked out on the CPU, the same numbers as on other cards
+        return rope(pos.cpu(), dim, theta).to(pos.device)
     scale = torch.arange(0, dim, 2, dtype=torch.float64, device=pos.device) / dim
     out = torch.einsum("...n,d->...nd", pos, 1.0 / (theta**scale))
     out = torch.stack([torch.cos(out), -torch.sin(out), torch.sin(out), torch.cos(out)], dim=-1)
@@ -70,7 +72,7 @@ def rope_embed(ids: Tensor) -> Tensor:
 
 
 def rmsnorm_rope(x: Tensor, scale: Tensor, freqs: Tensor, eps: float = 1e-6) -> Tensor:
-    with torch.autocast(device_type="cuda", enabled=False):
+    with torch.autocast(device_type=x.device.type, enabled=False):
         b, h, l, d = x.shape
         x_f = x.float()
         x_norm = x_f * x_f.pow(2).mean(-1, keepdim=True).add(eps).rsqrt() * scale.float()
@@ -89,7 +91,8 @@ def packed_attention(q: Tensor, k: Tensor, v: Tensor, bounds: list) -> Tensor:
     out = torch.zeros(length, heads * dim, device=q.device, dtype=q.dtype)
     # ROCm tensors also report is_cuda=True, and cuDNN is NVIDIA-only: on ROCm PyTorch picks (a fused kernel where the
     # card has one, Math where it doesn't), as modules/sdpa.py does for every other family
-    backend = None if torch.version.hip else SDPBackend.CUDNN_ATTENTION if q.is_cuda else SDPBackend.MATH
+    # (a Mac: PyTorch picks its own fused kernel)
+    backend = None if torch.version.hip or q.device.type == "mps" else SDPBackend.CUDNN_ATTENTION if q.is_cuda else SDPBackend.MATH
     for start, end in bounds:
         if start == end:
             continue

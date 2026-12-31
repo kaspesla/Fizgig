@@ -9,6 +9,7 @@ import numpy as np
 import torch
 
 from fizgig.families.video_workbench import VideoWorkbenchEngine
+from fizgig.utils import accel
 
 
 class VimooWorkbenchEngine(VideoWorkbenchEngine):
@@ -65,8 +66,8 @@ class VimooWorkbenchEngine(VideoWorkbenchEngine):
     def _free_siglip(self):
         self._siglip = None
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _clip_conditioning(self, state, cond, width, height, frames):
         first = next((hit for idx, hit in (getattr(state, "keyframes", None) or []) if int(idx) == 0), None)

@@ -25,7 +25,8 @@ def _child(family, te_path, vae_path):
     from fizgig.families import registry
     d = registry.get(family)
     drv = d.load_driver()
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
+    from fizgig.utils import accel
+    dev = str(accel.device())
     te = drv.load_text_encoder(te_path, dev)
     cond = drv.encode_text(te, ["a photo of a cat on a windowsill"])
     drv.unload_text_encoder(te)

@@ -14,6 +14,7 @@ from safetensors.torch import load_file
 from fizgig.utils.device import synchronize_device
 
 import logging
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +155,7 @@ class MemoryEfficientSafeOpen:
         """Load a tensor from the file.
 
         Note: If device is 'cuda', transfer uses pinned memory and non-blocking copy.
-        Call torch.cuda.synchronize() before using the tensor.
+        Call accel.synchronize() before using the tensor.
         """
         if key not in self.header:
             raise KeyError(f"Tensor '{key}' not found in the file")

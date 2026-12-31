@@ -14,6 +14,7 @@ import logging
 import math
 
 import torch
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +53,8 @@ class Flux3TextEncoder:
 
     def unload(self):
         self.model = None
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     @torch.no_grad()
     def encode_one(self, prompt: str) -> torch.Tensor:

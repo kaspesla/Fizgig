@@ -14,6 +14,7 @@ tokenizer_config needs transformers 5).
 import torch
 
 from fizgig.ideogram46.model import QWEN3_VL_ACTIVATION_LAYERS
+from fizgig.utils import accel
 
 MAX_TEXT_TOKENS = 2048          # reference Ideogram4_6PipelineConfig.max_text_tokens
 
@@ -41,7 +42,7 @@ class Ideogram46TextEncoder:
             for layer in lm.layers:                 # one layer at a time, parked on the CPU, so the card never holds
                 _int8_weights(layer, "", dev)       # a finished layer beside the next one's float32 temporaries
                 layer.to("cpu")
-                torch.cuda.empty_cache()
+                accel.empty_cache()
             for name, child in lm.named_children():
                 if name != "embed_tokens":
                     child.to(dev)

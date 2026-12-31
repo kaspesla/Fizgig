@@ -39,15 +39,15 @@ def main():
         print(f"[detail crops] {len(todo)} crop(s) have no caption and no captioner is set: set the Krea 2 text "
               "encoder (or a secondary captioning model) in Preferences", flush=True)
         return 1
-    import torch
     from fizgig.scripts import batch_caption as bc
+    from fizgig.utils import accel
     with open(a.instruction_file, encoding="utf-8") as f:
         instruction = f.read().strip()
     print(f"[detail crops] captioning {len(todo)} crop(s) with Qwen3-VL", flush=True)
     # its own process, before training loads: the captioner the training plans already know (Qwen3-VL), via the
     # Captions tab's worker code
     state = bc._load_state_from_config({"captioner": "qwen3vl", "files": {"path": a.captioner}},
-                                       "cuda" if torch.cuda.is_available() else "cpu")
+                                       accel.device().type)
     trig = a.trigger if a.trigger and a.trigger.lower() != "trigger_word" else ""
     job = {"instruction": instruction, "max_new_tokens": a.max_new_tokens, "trigger": trig}
     request, why = bc.request_for(state.desc, job)

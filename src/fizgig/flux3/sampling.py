@@ -13,6 +13,7 @@ Distilled: a flow map - each step jumps to the next time, told the target time, 
 import torch
 
 from fizgig.flux3.model import IN_CHANNELS, MODES, Packed
+from fizgig.utils import accel
 
 ALPHA = 6.93                  # pipeline.py Pipeline.generate default
 IMAGE_ROPE_SCALE = 0.5        # pipeline.py
@@ -116,7 +117,7 @@ def sample(dit, txt, height, width, *, steps, seed, cfg=1.0, neg_txt=None, noise
     text = [text_item(neg_txt, device), text_item(txt, device)] if use_cfg else [text_item(txt, device)]
     packed = pack([[t, cond, (x, ids)] for t in text])
     n = len(sched) - 1
-    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=x.is_cuda):
+    with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=accel.is_gpu(x.device)):
         for step in range(n):
             if on_step is not None:
                 on_step(step, n)

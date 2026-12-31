@@ -65,6 +65,7 @@ EPOCH = "epoch_"                    # + the epoch number: one adapter per blende
 from fizgig.families.epochs import _EPOCH_RE, ema_weights, run_epochs   # noqa: F401 (the workbench's own names)
 from fizgig.utils.image import flatten
 from fizgig.utils.upright import upright
+from fizgig.utils import accel
 
 
 class RenderCancelled(Exception):
@@ -139,7 +140,7 @@ class WorkbenchEngine:
         self.pipeline = None
         self.dit = self.vae = self.net = None
         self.te_path = None
-        self.device = "cuda"
+        self.device = accel.device_type()
         self.speed = None                   # the SpeedLoRA previews use, or None (default sampling)
         # comfy-kitchen's INT8 attention for this family's renders (description.int8_attention; the Profiler turns it
         # off for its measurements)
@@ -266,8 +267,10 @@ class WorkbenchEngine:
             except OSError:
                 need = 20.0
             free = _free_vram_gb()
+            # a Mac multiplies int8 ~10x slower than bf16 (quant._plan_mac): NF4 where bf16 doesn't fit
+            slow_int8 = accel.is_mps() and "bf16" in self.desc.precisions and "nf4" in self.desc.precisions
             precision = ("bf16" if free >= need or not {"int8", "nf4"} & set(self.desc.precisions) else
-                         "int8" if "int8" in self.desc.precisions and free >= need / 2 else
+                         "int8" if "int8" in self.desc.precisions and free >= need / 2 and not slow_int8 else
                          "nf4" if "nf4" in self.desc.precisions else "int8")
         elif precision not in self.desc.precisions:
             precision = "bf16"
@@ -600,7 +603,7 @@ class WorkbenchEngine:
         return sample()
 
     def _park_dit(self, where):
-        if self.dit is None:
+        if self.dit is None or accel.is_mps():          # a Mac: the CPU's copy would sit in the same memory
             return
         from fizgig.families import quant
         if getattr(self, "swapped", 0):
@@ -613,12 +616,12 @@ class WorkbenchEngine:
                 # only on a card with too little room beside it: moving ~6 GB out and back costs a render 8-16 s
                 # (Krea 2, 1024 x 1024, 5090), and a 16 GB card held the encoder (+5.3 GB) and decode (+2.3 GB) anyway
                 if not getattr(self, "_swap_parked", False) and _free_vram_gb() < SWAP_PARK_FREE_GB:
-                    if torch.cuda.is_available():
-                        torch.cuda.synchronize()        # block transfers in flight finish before their weights move
+                    if accel.is_available():
+                        accel.synchronize()        # block transfers in flight finish before their weights move
                     quant.move(self.dit, "cpu")
                     self._swap_parked = True
                     gc.collect()
-                    torch.cuda.empty_cache()
+                    accel.empty_cache()
             elif getattr(self, "_swap_parked", False):
                 self.dit.move_to_device_except_swap_blocks(torch.device(where))
                 self.driver.block_swap_mode(self.dit, inference=True)
@@ -627,7 +630,7 @@ class WorkbenchEngine:
         quant.move(self.dit, where)
         if where == "cpu":
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
 
     def _finish_decode(self):
         self._park_dit(self.device)
@@ -713,8 +716,8 @@ class WorkbenchEngine:
         need = [p for p in prompts if (p,) + tag not in self._prompt_cache]
         if need:
             te_gb = self.driver.text_encoder_gb(self.te_path)
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()             # the last render's cached blocks are not in use
+            if accel.is_available():
+                accel.empty_cache()             # the last render's cached blocks are not in use
             park = self.lowmem or _free_vram_gb() < te_gb + 2.0
             if park:
                 self._park_dit("cpu")
@@ -740,7 +743,7 @@ class WorkbenchEngine:
                     self.driver.unload_text_encoder(te)
                     del te
                     gc.collect()
-                    torch.cuda.empty_cache()
+                    accel.empty_cache()
             finally:
                 if park:
                     self._park_dit(self.device)
@@ -1167,8 +1170,8 @@ class WorkbenchEngine:
     def _invalidate_activation_cache(self):
         if self._act is not None and self._act.out:
             self._act.clear()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
 
     # ---- prompt travel (Royale) -------------------------------------------------------------------------
     @property
@@ -1435,8 +1438,8 @@ class WorkbenchEngine:
         self._invalidate_activation_cache()
         self._act_modules = None
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
         try:
             from fizgig.utils.device import flush_reserved_vram, report_cuda_leak
             report_cuda_leak(f"{self.desc.key}-workbench-reset")

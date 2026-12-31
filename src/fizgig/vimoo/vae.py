@@ -11,6 +11,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange
+from fizgig.utils import accel
 
 __all__ = ["load_vae", "encode", "decode", "LATENT_MEAN", "LATENT_STD"]
 
@@ -1023,8 +1024,8 @@ def decode(vae, latents):
     else:
         return out.float().clamp_(-1, 1)
     gc.collect()
-    if torch.cuda.is_available():
-        torch.cuda.empty_cache()
+    if accel.is_available():
+        accel.empty_cache()
     print(f"[vimoo-vae] the full decode did not fit ({z.shape[2]} latent frames at "
           f"{z.shape[-2] * RATIO}x{z.shape[-1] * RATIO} px); retrying in {_TILE_PX}-px tiles "
           f"with a {_TILE_OVERLAP}-px cross-fade")

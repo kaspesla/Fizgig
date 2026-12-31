@@ -27,6 +27,7 @@ import torch.nn.functional as F
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
 from fizgig.utils.hf_cache import single_file_cache_first
+from fizgig.utils import accel
 
 CONFIG_REPO = "stabilityai/stable-diffusion-xl-base-1.0"
 DTYPE = torch.bfloat16
@@ -153,8 +154,8 @@ class _TextEncoders:
         self.te1.to("cpu")
         self.te2.to("cpu")
         del self.te1, self.te2
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
 
 class _ProbeProcessor:

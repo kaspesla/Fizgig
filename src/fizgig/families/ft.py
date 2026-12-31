@@ -28,6 +28,7 @@ import torch.nn as nn
 
 from fizgig.krea2.rotation import (RotationSchedule, component_entry_matches, component_gb_per_block,
                                    plan_component_windows, snap_ft_epochs)
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -466,7 +467,7 @@ class Rotator:
         if self.active:
             self._deactivate(self._window(self.active))
             gc.collect()
-            torch.cuda.empty_cache()          # the outgoing window back to the allocator before the next one lands
+            accel.empty_cache()          # the outgoing window back to the allocator before the next one lands
         n = self._activate(self._window(spec)) if spec else 0
         self.active = spec
         if not spec:

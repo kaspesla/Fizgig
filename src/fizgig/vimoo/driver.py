@@ -17,6 +17,7 @@ import torch
 import torch.nn.functional as F
 
 from fizgig.families.driver import FamilyDriver
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -128,9 +129,9 @@ class VimooDriver(FamilyDriver):
         # on the GPU, as decode() runs: a VAE decode() parked back on the CPU (a card under 20 GB) would otherwise
         # encode in fp32 on the CPU - a prompt slider's practice pictures took tens of minutes each (6 Nov 2026)
         p = next(vae.parameters())
-        moved = p.device.type == "cpu" and torch.cuda.is_available()
+        moved = p.device.type == "cpu" and accel.is_available()
         if moved:
-            vae.to("cuda")
+            vae.to(accel.device())
         try:
             for item in images:
                 z = V.encode(vae, self._pixels(item))[0].cpu()                   # 48, T, h, w
@@ -138,7 +139,7 @@ class VimooDriver(FamilyDriver):
         finally:
             if moved:
                 vae.to("cpu")
-                torch.cuda.empty_cache()
+                accel.empty_cache()
         return out
 
     def still_renders(self):
@@ -214,13 +215,13 @@ class VimooDriver(FamilyDriver):
             z = z.unsqueeze(2) if z.shape[0] == 1 else z.unsqueeze(0)
         p = next(vae.parameters())
         try:
-            vae.to(p.device if p.device.type != "cpu" or not torch.cuda.is_available() else torch.device("cuda"))
+            vae.to(p.device if p.device.type != "cpu" else accel.device())
             px = V.decode(vae, z)[0].cpu()                                  # 3, F, H, W in -1..1
         finally:
             if not self.keep_vae_resident:
                 vae.to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                if accel.is_available():
+                    accel.empty_cache()
         px = (px / 2 + 0.5).clamp(0, 1)
         if px.shape[1] == 1:
             return Image.fromarray((px[:, 0].permute(1, 2, 0) * 255).byte().numpy())
@@ -278,8 +279,8 @@ class VimooDriver(FamilyDriver):
             te.clear()
         import gc
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def text_encoder_gb(self, path):
         return 15.0

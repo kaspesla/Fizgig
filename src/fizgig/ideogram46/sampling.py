@@ -12,6 +12,7 @@ import math
 import torch
 
 from fizgig.ideogram46.latent_norm import get_latent_norm
+from fizgig.utils import accel
 
 PATCH = 2
 REF_PATCH = 4
@@ -88,6 +89,6 @@ def sample_noise_level(generator, mean=TRAIN_MEAN, std=TRAIN_STD):
 
 def initial_noise(seed, height, width, device=None):
     """The reference's start: randn (1, tokens, 128) float32 from a generator on the render device, seeded."""
-    dev = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
+    dev = torch.device(device or accel.device())
     g = torch.Generator(device=dev).manual_seed(int(seed))
     return torch.randn(1, (height // SPATIAL) * (width // SPATIAL), 128, dtype=torch.float32, device=dev, generator=g)

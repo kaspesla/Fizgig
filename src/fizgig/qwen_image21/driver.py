@@ -19,6 +19,7 @@ import torch.nn.functional as F
 
 from fizgig.families.driver import FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
 from fizgig.qwen_image21 import sampling as S
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -64,8 +65,8 @@ class QwenImage21Driver(FamilyDriver):
     # ---- training previews on the Turbo checkpoint (Klein's Distilled handoff) ----------------------------------
     def park_for_preview(self, dit, device):
         """Stream all but two of the training model's blocks so the Turbo fits beside it; an NF4 base cannot stream and
-        is small - left as it is (token None)."""
-        if getattr(dit, "_nf4_quantized", False):
+        is small - left as it is (token None); so is any base on a Mac, where streaming frees nothing."""
+        if getattr(dit, "_nf4_quantized", False) or accel.is_mps():
             return None
         orig = int(dit.blocks_to_swap or 0)
         dit.enable_block_swap(len(dit.transformer_blocks) - 2, torch.device(device), True)
@@ -76,7 +77,7 @@ class QwenImage21Driver(FamilyDriver):
         """The Turbo DiT for this preview round, sized to the VRAM left beside the parked training model: bf16 when it
         fits with room for the render, else INT8, else INT8 with blocks streamed (forward-only)."""
         from fizgig.families import quant
-        torch.cuda.empty_cache()
+        accel.empty_cache()
         from fizgig.qwen_image21.model import is_convrot
         free = quant.free_vram_gb()       # FIZGIG_SIM_VRAM_GB: the simulated card's
         size = os.path.getsize(path) / 1024 ** 3

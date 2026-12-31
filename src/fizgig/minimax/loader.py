@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 # mmap-slicing. MemoryEfficientSafeOpen reads each tensor with a plain np.fromfile instead —
 # the same reader every other large-model loader in the repo uses. See embedder.py.
 from fizgig.krea2.safetensors_utils import MemoryEfficientSafeOpen, ShardedSafeOpen
+from fizgig.utils import accel
 
 from .convrot import ConvRotInt8Linear, dequantize_comfy, parse_comfy_quant, quantize_int8_convrot
 from .model import MiniMaxH3DiT, MiniMaxH3Config
@@ -266,7 +267,7 @@ def load_minimax_h3_dit(path: str, device="cuda", compute_dtype=torch.bfloat16,
                               .to(torch.float32).reshape(-1, 1).to(tgt))
             # a pruned file without int8 codes: each target encoded as the int8 file stores it (rotate, per-row absmax,
             # nearest), on the GPU when there is one, from the file's weights at full precision
-            work = dev if dev.type == "cuda" else torch.device("cpu")
+            work = dev if accel.is_gpu(dev) else torch.device("cpu")
             for mod_path, conf in encode.items():
                 mod = model.get_submodule(mod_path)
                 tgt = torch.device("cpu") if _parked(mod_path) else dev

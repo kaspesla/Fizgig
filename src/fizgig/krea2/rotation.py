@@ -746,7 +746,7 @@ class RotationOffloader:
         for i in idxs:
             self._to(i, self.device if i in self.resident else self.cpu)
         if self.cuda:
-            torch.cuda.synchronize(self.device)
+            accel.synchronize(self.device)
             accel.empty_cache()
         # Warm the first streamed block so step 0 isn't a stall.
         if idxs:

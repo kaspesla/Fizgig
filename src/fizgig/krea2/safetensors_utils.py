@@ -13,6 +13,7 @@ from typing import Dict, Any, Union, Optional
 from safetensors.torch import load_file
 
 from fizgig.krea2.device_utils import synchronize_device
+from fizgig.utils import accel
 
 
 def release_mapped_pages(weights):
@@ -239,7 +240,7 @@ class MemoryEfficientSafeOpen:
 
         **Note:**
         If device is 'cuda' , the transfer to GPU is done efficiently using pinned memory and non-blocking transfer.
-        So you must ensure that the transfer is completed before using the tensor (e.g., by `torch.cuda.synchronize()`).
+        So you must ensure that the transfer is completed before using the tensor (e.g., by `accel.synchronize()`).
 
         If the tensor is large (>10MB) and the target device is CUDA, memory mapping with numpy.memmap is used to avoid intermediate copies.
 

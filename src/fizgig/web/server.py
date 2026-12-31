@@ -197,7 +197,8 @@ def list_gpus():
             return rows
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
-    row = _amd_gpu_row()
+    from fizgig.utils import mac_gpu
+    row = _amd_gpu_row() or mac_gpu.row()
     return [row] if row else []
 
 
@@ -685,7 +686,9 @@ def caption_set(action, name, text="", new="", overwrite=False) -> dict:
         q = caption_set_path(new)
         if not os.path.isfile(p):
             raise ValueError("That saved instruction isn't there any more.")
-        if os.path.normcase(p) != os.path.normcase(q) and os.path.exists(q):
+        # samefile: a Mac's disk also takes "A" and "a" for one file, but normcase leaves them different there
+        if os.path.normcase(p) != os.path.normcase(q) and os.path.exists(q) \
+                and not (p.lower() == q.lower() and os.path.samefile(p, q)):
             return {"exists": True}
         try:
             _disk_name(q)

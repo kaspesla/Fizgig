@@ -15,6 +15,7 @@ import time
 import traceback
 
 import torch
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -367,7 +368,7 @@ class Watch:
         if park:
             quant.move(dit, "cpu")
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         failed = False
         try:
             short = self.driver.encoder_ram_short(self.te_path, device, references=True) if before else ""
@@ -388,7 +389,7 @@ class Watch:
                            + traceback.format_exc())
         finally:           # after the except: a failed encoder is held by its traceback until then
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             if tok is not None:
                 self.driver.unpark(dit, device, tok)
             if park:
@@ -463,7 +464,7 @@ class Watch:
             self.driver.unload_text_encoder(te)
             del te
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
 
     def _recaption(self, auto, items, device):
         """Caption the stuck images with the shared captioner (Krea 2's Qwen3-VL-4B, loaded for the call and freed
@@ -481,7 +482,7 @@ class Watch:
                            "VRAM. Training continues; manual caption edits still apply.")
             self.auto_recaption = False
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
             return []
         rows = []
         try:
@@ -526,7 +527,7 @@ class Watch:
             enc.to("cpu")
             del enc
             gc.collect()
-            torch.cuda.empty_cache()
+            accel.empty_cache()
         return rows
 
 

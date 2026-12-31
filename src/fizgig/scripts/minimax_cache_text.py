@@ -213,7 +213,7 @@ def _report_headroom(device, batch_size, with_vision=False):
         free_b, total_b = torch.cuda.mem_get_info(torch.device(device).index or 0)
     except Exception:
         return batch_size
-    free_gb, resident_gb = free_b / (1024 ** 3), torch.cuda.memory_allocated(device) / (1024 ** 3)
+    free_gb, resident_gb = free_b / (1024 ** 3), accel.memory_allocated(device) / (1024 ** 3)
     try:
         from fizgig.utils.device import plannable_free_vram
         free_gb = min(free_gb, plannable_free_vram(device))   # FIZGIG_SIM_VRAM_GB honoured

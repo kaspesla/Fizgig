@@ -44,7 +44,7 @@ class Krea2WorkbenchEngine(WorkbenchEngine):
     def _small_rocm(self):
         """The ROCm memory policy applies: decided when the model loads; before that, from the device."""
         known = self.__dict__.get("_rocm")
-        return rocm_small_card(getattr(self, "device", None) or "cuda") if known is None else known
+        return rocm_small_card(getattr(self, "device", None) or accel.device_type()) if known is None else known
 
     def ensure_pipeline(self, dit_path, *args, precision="auto", blocks_to_swap="auto", device="cuda", **kw):
         if self.pipeline is not None:

@@ -24,6 +24,7 @@ import torch.nn.functional as F
 from safetensors.torch import load_file
 
 from fizgig.families.driver import Block, BlockGroup, FamilyDriver, picture_losses, prior_base, weighted_loss, with_prior
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -392,8 +393,8 @@ class Fibo2Driver(FamilyDriver):
         del te
         import gc
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _encode(self, te, text, images=None):
         """One prompt (and its images, for Qwen3-VL's vision path) -> {"tokens": (1, 6, L, 7680), "mask": (1, L)} on
@@ -683,8 +684,8 @@ class Fibo2Driver(FamilyDriver):
         one still. The workbench's extras (cond_b, prompt_blend, source, refer, repaint) are its own surfaces and
         leave the driver's stills render alone."""
         device = next(p for p in dit.parameters() if p.device.type != "meta").device
-        if device.type == "cpu" and torch.cuda.is_available():
-            device = torch.device("cuda")
+        if device.type == "cpu" and accel.is_available():
+            device = accel.device()
         width, height = self._grid(width, height)
         tokens, mask = self._text(cond)
         guided = cfg > 1.0 and neg_cond is not None

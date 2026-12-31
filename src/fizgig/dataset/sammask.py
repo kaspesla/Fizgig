@@ -85,8 +85,9 @@ def segmenter(path, log=print):
     from fizgig.sam3.segment import SAM3Segmenter
     unload()
     log("Loading SAM 3.1 ...\n")
-    cuda = torch.cuda.is_available()
-    seg = SAM3Segmenter(path, device="cuda" if cuda else "cpu", dtype=torch.float16 if cuda else torch.float32)
+    from fizgig.utils import accel
+    dev = accel.device()
+    seg = SAM3Segmenter(path, device=dev, dtype=torch.float16 if accel.is_gpu(dev) else torch.float32)
     with _lock:
         _loaded.update(path=path, seg=seg, used=time.time())
     threading.Thread(target=_unload_when_idle, daemon=True).start()
@@ -111,10 +112,9 @@ def unload():
     if seg is not None:
         del seg
         import gc
-        import torch
+        from fizgig.utils import accel
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        accel.empty_cache()
 
 
 def picture_mask(seg, img, include, exclude, subject=None, detector=None):

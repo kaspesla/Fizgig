@@ -34,6 +34,7 @@ from PIL import Image
 
 from fizgig.families.video_workbench import ClipContract
 from fizgig.repair_studio.h3_blocks import block_regex_h3, extract_block_ids_h3
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -148,7 +149,7 @@ class H3RepairEngine(ClipContract):
         self.dit = None
         self.decoder = None            # fp16 video VAE decoder, parked on CPU between decodes
         self.te_path: Optional[str] = None
-        self.device = "cuda"
+        self.device = accel.device_type()
         self.dtype = torch.bfloat16
 
         self.on_status = None          # callable(str) — the GUI's status line, if it wants it
@@ -307,6 +308,10 @@ class H3RepairEngine(ClipContract):
         mode = (mode or "auto").lower()
         if mode == "nf4":
             return "nf4", 0
+        if accel.is_mps():                       # memory is shared: no block is streamed
+            need = cls.clip_need_gb() if need_gb is None else float(need_gb)
+            fits = cls._INT8_REST_GB + need + cls._ROOM_MARGIN_GB <= free_gb or not accel.supports_nf4()
+            return ("int8" if fits or mode == "stream" or keep_int8 else "nf4"), 0
         if mode == "stream":
             n = math.ceil((cls._INT8_RESIDENT_GB + cls._STREAM_HEADROOM_GB - free_gb) / cls._INT8_BLOCK_GB)
             return "int8", max(1, min(40, n))
@@ -322,7 +327,7 @@ class H3RepairEngine(ClipContract):
         re-read from disk). Never for less room - a smaller clip keeps the plan it has. If the card's free
         memory doesn't rise by what those blocks hold, the base is reloaded planned for the clip instead."""
         import math
-        if getattr(self, "base_mode", "auto") != "auto" or self.dit is None:
+        if getattr(self, "base_mode", "auto") != "auto" or self.dit is None or accel.is_mps():
             return
         plan = getattr(self, "base_plan", None)
         free = getattr(self, "_plan_free", None)
@@ -358,8 +363,8 @@ class H3RepairEngine(ClipContract):
         if state is not None:
             self.apply_state(state)                  # the sliders, onto the re-wired LoRAs
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     _MAX_STREAMED = 40
 
@@ -377,12 +382,12 @@ class H3RepairEngine(ClipContract):
         try:
             self._invalidate_activation_cache()      # the pass-1 resume sits out on a streamed plan
             gc.collect()
-            torch.cuda.empty_cache()
-            before = torch.cuda.memory_allocated()
+            accel.empty_cache()
+            before = accel.memory_allocated()
             got = int(self.dit.enable_block_swap(int(want), h2d_only=True, ring_size=2))
             gc.collect()
-            torch.cuda.empty_cache()
-            freed = (before - torch.cuda.memory_allocated()) / 1e9
+            accel.empty_cache()
+            freed = (before - accel.memory_allocated()) / 1e9
         except Exception:
             logger.exception("[h3-workbench] streaming more blocks into the loaded base failed - reloading it")
             return False
@@ -431,8 +436,8 @@ class H3RepairEngine(ClipContract):
         _strip(self.dit)
         self.dit = None
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _load_dit_and_turbo(self) -> None:
         """The DiT (base precision planned from free VRAM) + the Turbo LoRA. Called once by
@@ -557,13 +562,13 @@ class H3RepairEngine(ClipContract):
         except Exception:
             free_after = 0.0
         self.resume_enabled = True
-        self._cache_device = "cuda" if free_after >= 8.0 else "cpu"
+        self._cache_device = self._card() if free_after >= 8.0 else "cpu"
         if getattr(self, "_blocks_swapped", 0):
             logger.info("[h3-workbench] pass-1 resume sits out on the streamed-block plan "
                         "(%.1f GB free after the DiT)", free_after)
         else:
             logger.info("[h3-workbench] exact pass-1 resume ON, step-0 cache on the %s "
-                        "(%.1f GB free after the DiT)", "GPU" if self._cache_device == "cuda"
+                        "(%.1f GB free after the DiT)", "GPU" if self._cache_device != "cpu"
                         else "CPU", free_after)
         # Warm the clip decoder now, on the CPU: the first decode of a session otherwise
         # pays ~10 s (4.8 GB off disk + first CUDA calls) in the middle of the first preview
@@ -573,6 +578,10 @@ class H3RepairEngine(ClipContract):
         except Exception:
             logger.exception("[h3-workbench] decoder pre-load failed (it loads at first decode)")
         self.pipeline = _Loaded()
+
+    def _card(self) -> str:
+        """The device type the base is on ("cuda" or "mps"), as the pass-1 cache's place is named."""
+        return torch.device(self.device).type
 
     def _ensure_decoder(self):
         if self.decoder is not None:
@@ -733,8 +742,8 @@ class H3RepairEngine(ClipContract):
             z = enc.encode(arr.unsqueeze(0).to(self.device))     # [1, 24, 1, h, w]
         finally:
             self.encoder = enc.to("cpu")
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
         return z.float().cpu()
 
     @torch.no_grad()
@@ -752,8 +761,8 @@ class H3RepairEngine(ClipContract):
             z = enc.encode(arr.unsqueeze(0).to(self.device))     # [1, 24, 1, h, w]
         finally:
             self.encoder = enc.to("cpu")
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
         return img, z.float().cpu()
 
     def load_primary(self, path: str) -> None:
@@ -1001,7 +1010,7 @@ class H3RepairEngine(ClipContract):
                     "cached to disk after this)")
         want_vision = bool(images) or bool(items)
         _parked = None
-        if self.dit is not None and not self._te_can_park():
+        if self.dit is not None and not self._te_can_park() and not accel.is_mps():     # a Mac: only when short, below
             # Small-RAM machine: no parked encoder, so the planned build is coming — the
             # resident one needs the whole card, and the planner decides with the card
             # empty. The DiT goes first, as it always did before parking existed.
@@ -1047,8 +1056,8 @@ class H3RepairEngine(ClipContract):
             else:
                 del te
                 gc.collect()
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                if accel.is_available():
+                    accel.empty_cache()
             if _parked:
                 self._dit_restore(_parked)
             self._status("Rendering…")
@@ -1103,7 +1112,8 @@ class H3RepairEngine(ClipContract):
         if self.dit is None:
             return "none"
         avail = self._ram_available_gb()
-        park = (avail is not None and avail >= self._DIT_PARK_MIN_AVAIL_GB
+        park = (not accel.is_mps()                    # a Mac: the CPU's copy would sit in the same memory - unload
+                and avail is not None and avail >= self._DIT_PARK_MIN_AVAIL_GB
                 and os.environ.get("FIZGIG_DIT_UNLOAD") != "1"
                 # a base with streamed blocks must never be moved with .to(): the H2D
                 # offloader's ring bindings don't survive it (its field notes) — unload
@@ -1113,8 +1123,8 @@ class H3RepairEngine(ClipContract):
             if self._turbo_net is not None:
                 self._turbo_net.to("cpu")
             gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
             return "park"
         logger.info("[h3-workbench] %s GB RAM available — unloading the base for the encoder "
                     "pass and reloading it after (no RAM copy)",
@@ -1131,8 +1141,8 @@ class H3RepairEngine(ClipContract):
         if self.dit is not None:
             self._dit_strip()
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _dit_restore(self, token: str) -> None:
         if token == "park" and self.dit is not None:
@@ -1151,14 +1161,14 @@ class H3RepairEngine(ClipContract):
                 self._last_state = None               # and a fresh primary at 1.0, whatever was dialled
                 self.apply_state(state)
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _te_can_park(self) -> bool:
         """A parked encoder exists, or the box has the RAM to hold one."""
         if self._te_parked is not None:
             return True
-        if os.environ.get("FIZGIG_NO_TE_PARK") == "1":
+        if os.environ.get("FIZGIG_NO_TE_PARK") == "1" or accel.is_mps():   # the streamed build needs CUDA's streams
             return False
         avail = self._ram_available_gb()
         return avail is not None and avail >= self._TE_PARK_MIN_AVAIL_GB
@@ -1176,7 +1186,7 @@ class H3RepairEngine(ClipContract):
             self._te_free()
         self._te_was_parked = False
         avail = self._ram_available_gb()
-        if avail is not None and avail >= self._TE_PARK_MIN_AVAIL_GB \
+        if avail is not None and avail >= self._TE_PARK_MIN_AVAIL_GB and not accel.is_mps() \
                 and os.environ.get("FIZGIG_NO_TE_PARK") != "1":
             try:
                 from fizgig.minimax.embedderH2D import load_minimax_h3_te as _load_h2d
@@ -1251,8 +1261,8 @@ class H3RepairEngine(ClipContract):
             self._te_free()
             return
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _te_wake(self, te):
         """Before an encode on a parked encoder: each resident part back to where it lived
@@ -1274,14 +1284,14 @@ class H3RepairEngine(ClipContract):
             pass
         del te
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
             # The streamed build's weights are PINNED host memory; PyTorch's host caching
             # allocator keeps freed pinned blocks for reuse, so ~24 GB stayed "in use"
             # after the encoder was dropped (measured 4 Sep). Hand them back to the OS
             # (blocks with a copy event still pending are skipped — hence the sync first).
             try:
-                torch.cuda.synchronize()
+                accel.synchronize()
                 torch._C._host_emptyCache()
             except Exception:
                 pass
@@ -1500,8 +1510,8 @@ class H3RepairEngine(ClipContract):
             # checks below, not sit there while this render fights for room. That holds
             # for a keyframe / reference / no-LoRA render too, which never resumes.
             self._invalidate_activation_cache()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
         # Every render, resume or not: the canvas the decoder-residency rule sizes its
         # working set from, and the decoder / GPU cache giving way when the card is tight.
         # (These sat inside the resume branch until 4 Sep — on the streamed-block tier,
@@ -1521,7 +1531,7 @@ class H3RepairEngine(ClipContract):
             # the GPU it is reclaimable, not "used" — without this the plan flip-flopped
             # cuda / cpu on alternate renders (Peter's log, 4 Sep).
             reclaim = (self.resume_cache_gb(width, height, frames)
-                       if entries and getattr(self, "_act_cache_device", None) == "cuda" else 0.0)
+                       if entries and getattr(self, "_act_cache_device", None) == self._card() else 0.0)
             dev = self._resume_cache_device(width, height, frames, reclaim_gb=reclaim)
             ctx = sampling.BlockCacheContext(entries=entries, resume_from=resume,
                                              cache_device=dev, record_steps={0})
@@ -1579,8 +1589,8 @@ class H3RepairEngine(ClipContract):
                 ctx = None
                 import gc
                 gc.collect()
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                if accel.is_available():
+                    accel.empty_cache()
                 lat, audio = _render(None)
             elif ctx is None:
                 lat, audio = _render(None)
@@ -1634,8 +1644,8 @@ class H3RepairEngine(ClipContract):
             wav = dec.decode(z)[0].float().clamp(-1, 1).cpu()      # [2, L]
         finally:
             self.audio_decoder = dec.to("cpu")
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
         return wav
 
     # ----- clip bundles (the Repair Studio video preview) --------------------
@@ -1761,8 +1771,8 @@ class H3RepairEngine(ClipContract):
         emb = self._encode_prompt(state.prompt).to(self.device, self.dtype)
         n_max = max(n for _a, n in plan)
         self._invalidate_activation_cache()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
         self._last_canvas = (w, h, n_max)
         self.ensure_room(w, h, n_max, 2, 0, state)
         self._park_decoder_if_tight(w, h, n_max)
@@ -1816,8 +1826,8 @@ class H3RepairEngine(ClipContract):
                                               self.device)
             finally:
                 self.encoder = enc.to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                if accel.is_available():
+                    accel.empty_cache()
 
         def still(img, s, d=None, levels=None):
             """One frame upscaled on its own: stretched, then finished as a single-frame clip (d: from that noise
@@ -1850,10 +1860,10 @@ class H3RepairEngine(ClipContract):
             self._status(f"Upscale preview: {n} frames from the middle at {w} x {h}" if pv else
                          f"Upscale to {w} x {h}: section {j + 1} of {len(plan)}")
             sub = [im.convert("RGB").resize((w, h), Image.LANCZOS) for im in frames[a:a + n]]
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
                 from fizgig.utils.device import plannable_free_vram
-                free = min(torch.cuda.mem_get_info()[0], plannable_free_vram() * 1e9) / 2 ** 30
+                free = min(accel.mem_get_info()[0], plannable_free_vram() * 1e9) / 2 ** 30
             else:
                 free = 99.0
             enc = self._ensure_encoder().to(self.device)
@@ -1861,8 +1871,8 @@ class H3RepairEngine(ClipContract):
                 up = _up.encode_tiled(enc, sub, self.device, tile=_up.tile_for(free - 1.5))
             finally:
                 self.encoder = enc.to("cpu")
-                if torch.cuda.is_available():
-                    torch.cuda.empty_cache()
+                if accel.is_available():
+                    accel.empty_cache()
             first = (keyframe(out[a]) if out else
                      guide_frame(sub[0], seed + 100, g_first) if first_guide else None)
             last = guide_frame(sub[-1], seed + 101 + j, g_last) if last_guide else None
@@ -1993,7 +2003,7 @@ class H3RepairEngine(ClipContract):
             except Exception:
                 logger.exception("[h3-workbench] taeh3 decode failed - Show early uses the full decoder")
         dec = self._ensure_decoder()
-        on_card = next(dec.parameters()).device.type == "cuda"
+        on_card = accel.is_gpu(next(dec.parameters()).device)
         need = (0.0 if on_card else sum(p.numel() * p.element_size() for p in dec.parameters()) / 2**30) + 1.0
         try:
             from fizgig.utils.device import card_free_vram_gb
@@ -2012,8 +2022,8 @@ class H3RepairEngine(ClipContract):
         finally:
             self.decoder = dec.to("cpu")              # never resident mid-render: the rest of the render needs it
             self._decoder_resident = False
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
+            if accel.is_available():
+                accel.empty_cache()
         return Image.fromarray(arr)
 
     def decode_middle_frame_image(self, latent) -> Image.Image:
@@ -2141,12 +2151,12 @@ class H3RepairEngine(ClipContract):
         free = None
         try:
             from fizgig.utils.device import plannable_free_vram
-            if torch.cuda.is_available():
+            if accel.is_available():
                 # The decode's tiled churn leaves gigabytes reserved-but-free, and the
                 # driver counts reserved as used: measured on the simulated 24 GB card,
                 # 8 GB free with the decoder off the card read as 1.7 with it on. Judge
                 # the true allocation.
-                torch.cuda.empty_cache()
+                accel.empty_cache()
             free = float(plannable_free_vram())
         except Exception:
             pass
@@ -2156,8 +2166,8 @@ class H3RepairEngine(ClipContract):
             return
         self.decoder = dec.to("cpu")
         self._decoder_resident = False
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _park_decoder_if_tight(self, width, height, frames) -> None:
         """Before a render: a resident decoder gives way when the card lacks the working set."""
@@ -2165,8 +2175,8 @@ class H3RepairEngine(ClipContract):
             return
         try:
             from fizgig.utils.device import plannable_free_vram
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()          # judge the allocation, not the churn
+            if accel.is_available():
+                accel.empty_cache()          # judge the allocation, not the churn
             free = float(plannable_free_vram())
             need = 0.7 * self.resume_cache_gb(width, height, frames) + 2.0
         except Exception:
@@ -2176,8 +2186,8 @@ class H3RepairEngine(ClipContract):
         logger.info("[h3-workbench] %.1f GB free — parking the decoder for this render", free)
         self.decoder = self.decoder.to("cpu")
         self._decoder_resident = False
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _evict_gpu_cache_if_tight(self, width, height, frames) -> None:
         """A same-key cache sitting on the GPU is moved to the CPU when the card no longer
@@ -2185,7 +2195,7 @@ class H3RepairEngine(ClipContract):
         whatever took the room (a parked encoder's residue, another app). Paging is the
         alternative, and it is minutes."""
         entries = self._act_cache
-        if not entries or getattr(self, "_act_cache_device", None) != "cuda":
+        if not entries or getattr(self, "_act_cache_device", None) != self._card():
             return
         try:
             from fizgig.utils.device import plannable_free_vram
@@ -2203,8 +2213,8 @@ class H3RepairEngine(ClipContract):
             except Exception:
                 pass
         self._act_cache_device = "cpu"
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
 
     def _resume_cache_device(self, width, height, frames, reclaim_gb: float = 0.0) -> str:
         """Where THIS render's pass-1 cache lives: the GPU when it fits beside the model with
@@ -2217,7 +2227,7 @@ class H3RepairEngine(ClipContract):
         except Exception:
             return "cpu"
         self.last_resume_cache_gb = est
-        if self._cache_device != "cuda":
+        if self._cache_device == "cpu":
             return "cpu"
         try:
             from fizgig.utils.device import plannable_free_vram
@@ -2230,7 +2240,7 @@ class H3RepairEngine(ClipContract):
         need = est * (1.0 + self._RESUME_HEADROOM_FRAC) + self._RESUME_HEADROOM_GB
         if reclaim_gb and reclaim_gb > 0:
             need = est + self._RESUME_HEADROOM_GB
-        dev = "cuda" if (need <= free and est <= self._RESUME_GPU_MAX_GB) else "cpu"
+        dev = self._card() if (need <= free and est <= self._RESUME_GPU_MAX_GB) else "cpu"
         if getattr(self, "_last_cache_plan", None) != (round(est, 2), dev):
             self._last_cache_plan = (round(est, 2), dev)
             logger.info("[h3-workbench] pass-1 cache %.2f GB for %dx%d x%d -> %s (%.1f GB free)",
@@ -2328,8 +2338,8 @@ class H3RepairEngine(ClipContract):
         self._invalidate_baseline_cache()
         self._invalidate_activation_cache()
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+        if accel.is_available():
+            accel.empty_cache()
         # Field leak (19 Aug): ~21 GB survived a reset with every attribute above nulled —
         # the holder was OUTSIDE the engine. If that happens again, name it in the console.
         from fizgig.utils.device import report_cuda_leak, flush_reserved_vram

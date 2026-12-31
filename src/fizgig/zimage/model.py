@@ -269,9 +269,9 @@ class ZImageTransformer2DModel(nn.Module):
     def _shift_frame(self, freqs, shift, n_real):
         """Turn the first n_real tokens' frame-axis rotation `shift` positions further (fractional allowed)."""
         d0 = self.rope_embedder.axes_dims[0] // 2
-        inv = 1.0 / (self.rope_embedder.theta ** (torch.arange(0, 2 * d0, 2, dtype=torch.float64,
-                                                               device=freqs.device) / (2 * d0)))
-        rot = torch.polar(torch.ones_like(inv), inv * float(shift)).to(freqs.dtype)
+        # on the CPU: MPS has no float64
+        inv = 1.0 / (self.rope_embedder.theta ** (torch.arange(0, 2 * d0, 2, dtype=torch.float64) / (2 * d0)))
+        rot = torch.polar(torch.ones_like(inv), inv * float(shift)).to(freqs.device, freqs.dtype)
         out = freqs.clone()
         out[:n_real, :d0] = out[:n_real, :d0] * rot
         return out

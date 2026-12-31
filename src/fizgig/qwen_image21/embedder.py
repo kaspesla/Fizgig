@@ -14,6 +14,7 @@ import logging
 import os
 
 import torch
+from fizgig.utils import accel
 
 logger = logging.getLogger(__name__)
 
@@ -150,4 +151,4 @@ class Qwen21TextEncoder:
     def unload(self):
         self.model.to("cpu")
         del self.model
-        torch.cuda.empty_cache()
+        accel.empty_cache()
