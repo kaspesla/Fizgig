@@ -194,6 +194,10 @@ MOSS_IMAGE = FamilyDescription(
     # / NF4). Training alone: bf16 9.2 GB at 0.25 MP with 10 blocks swapped (7.97 resident -> 1.2 GB overhead,
     # ~11.3 GB unswapped), 13.4 at 1 MP; INT8 8.8 and NF4 7.3 at 1 MP. Per swapped block: 0.211 GB bf16 (10 blocks
     # cut the preview peak 2.1 GB), 0.105 INT8.
+    # INT8 above 1 MP, measured on a 96 GB card (rank 16, adamw8bit, EMA 0.98, compiled with checkpointing inside
+    # the graph, masked training on): the training step takes 8-10 GB; the preview render (1024x1024) sets the peak,
+    # 14.49 GB at 1.05 MP and 14.50 at 1.5 and 2.0 (7.8 at 1.05 with previews off). Not in the row below: a preview
+    # sizes itself to the card's free memory, so a big card's preview peak says nothing about what a small one needs.
     train_memory={"bf16": (((0.25, 15.1), (1.0, 15.1)), 0.211), "int8": (((0.25, 10.5), (1.0, 10.5)), 0.105),
                   "nf4": (((0.25, 8.5), (1.0, 8.5)), 0.0)},
     # without gradient checkpointing: reserved peaks, compiled, ranks 8-16, previews on, RTX PRO 6000 (24 Oct 2026 night; the 2.0 points on real 2 MP photos)
@@ -325,7 +329,10 @@ MOSS_IMAGE = FamilyDescription(
                       "2.1 GB). It's made for Fizgig's previews: don't load it in ComfyUI, where you run MOSS-Image "
                       "SFT itself.",
     preview_look_on=True,             # part of the preview recipe (Peter, 8 Nov 2026)
-    preview_look_strength=1.5,
+    # 1.0 (Peter, 19 Dec 2026; was 1.5): on a trained person LoRA 1.5 gave the most skin detail but a heavier,
+    # more furrowed brow, and likeness fell on every seed (0.72 / 0.71 / 0.67 at 0.5 / 1.0 / 1.5, three seeds);
+    # 1.0 keeps the likeness with most of the detail
+    preview_look_strength=1.0,
     # Studio / Royale / Profiler follow the Samples tab only (SFT while its tick is on): no separate SFT choice
     # (Peter, 8 Nov 2026)
     # over an enlarged preview in the gallery: how it was made, and what gives a better read of quality (Peter, 20 Oct)
@@ -355,6 +362,9 @@ MOSS_IMAGE = FamilyDescription(
         source=f"https://huggingface.co/{_COMFY}; OpenMOSS/MOSS-Image-SFT model card"),
     preview_width=1024,
     preview_height=1024,
+    # Studio's Width / Height go as far as H3 Image's (Peter, 31 Dec 2026): the same list
+    studio_more_sizes=(2144, 2176, 2560, 3072, 3552, 3584, 4096, 4480, 4736, 5120, 5632, 6144, 6656, 7168, 7680, 8192,
+                       9216, 10240, 11264, 12288),
     presets=(
         # Standard at 1 MP (MOSS-Image pretrained to 1024²); Fast is Standard at 0.25 MP and rank 16, which does very
         # well on face-cropped datasets (Peter's runs, 18 Oct 2026). 70 epochs: a 53-image run was still

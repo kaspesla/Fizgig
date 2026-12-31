@@ -324,6 +324,7 @@ MINIMAX = FamilyDescription(
         "caption_dropout": "H3 has its own caption dropout option (H3_CAPTION_DROPOUT), not the shared row",
         "detail_crops": "a crop of a clip's frame isn't a clip",
         "resolution_stages": "clips train at their own size: not measured with stages",
+        "background_thinning": "a video model: only a still can have a mask, and its driver has no kept-token path",
     },
     slider_training=True,             # prompt pairs, photo pairs and clip pairs (driver: _slider_loss / predict)
     preview_keyframes=("first", "last"),   # clip previews can start / end on a picture (an i2v dataset, #376)
@@ -359,7 +360,7 @@ MINIMAX = FamilyDescription(
                  ("56 frames (~2.3s)", 56), ("73 frames (~3s)", 73), ("90 frames (~3.8s)", 90),
                  ("107 frames (~4.5s)", 107), ("124 frames (~5.2s)", 124)),
         default_length="22 frames (~1s)",
-        sizes=tuple(range(512, 1537, 64)), default_size=(640, 768),     # every 64 (the VAE's /32 grid, halved for Speed Boost)
+        sizes=tuple(range(512, 1921, 64)), default_size=(640, 768),     # every 64 (the VAE's /32 grid, halved for Speed Boost)
         scales=(("Full", 1.0), ("⅔", 2.0 / 3.0), ("½", 0.5)),
         checkpoints=(VideoCheckpoint("First/last frame (fl2va) — standard", "dit"),
                      VideoCheckpoint("Reference (ref2va)", "ref_dit", references=True)),

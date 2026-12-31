@@ -132,8 +132,10 @@ async function boot() {
   setInterval(loadCheckpoints, 15000);
 }
 
-// fresh (you picked another model at the top): the model's first preset goes over its saved values, so no setting
-// from earlier (an optimizer this model doesn't offer, say) carries over; paths and prompts the preset doesn't set stay.
+// fresh (you picked another model at the top): the model comes back with its own last settings, the preset you
+// picked for it included (#442: it took the model's first preset again, so a look at another model and back swapped
+// a chosen preset for the first one without a word). A model's first visit takes its first preset. Nothing carries
+// over from the model you left: these are this model's own saved values.
 // Back on the model a run is training or paused on: that run's own settings instead
 async function chooseFamily(key, fresh = false) {
   try {                                     // the latest saved, in case another open page changed it
@@ -147,9 +149,9 @@ async function chooseFamily(key, fresh = false) {
   const live = fresh && (training() || (S.run && S.run.state === "paused")) && S.run.family === key && S.run.values;
   if (live) {
     S.values = {...defaults(), ...(S.all[key] || {}), ...live};
-  } else if (S.all[key] && !fresh) {
+  } else if (S.all[key]) {
     S.values = {...defaults(), ...S.all[key]};
-  } else {                              // a first visit or a switch takes the family's first preset
+  } else {                              // a first visit takes the family's first preset
     S.values = {...defaults(), ...(S.all[key] || {})};
     const first = S.fam.form.presets[0];
     if (first) {
@@ -289,6 +291,100 @@ function triggerCheckBlock() {
   return d;
 }
 
+// ---- the ready-made test set (web/test_set.py): made and loaded from the Subjects card, for a model that trains with
+// Isolation and masks. S.ts outlives the card's re-draws; undo: the setup it replaced
+S.ts = {open: false, st: null, note: "", undo: null, want: null};
+const testSetMark = () => JSON.stringify([S.family, S.imageFolder,
+  Object.entries(S.values).filter(([k]) => !k.startsWith("__"))]);
+
+function testSetBlock() {
+  const d = el("details", {class: "tc-box", id: "testSet"});
+  d.open = S.ts.open;
+  d.addEventListener("toggle", () => {
+    S.ts.open = d.open;
+    if (d.open && !S.ts.polling) testSetPoll();
+  });
+  testSetDraw(d);
+  return d;
+}
+
+function testSetDraw(d = $("testSet")) {
+  if (!d) return;
+  const name = (S.fam && (S.fam.gui_label || S.fam.display_name)) || "this model";
+  const st = S.ts.st || {}, run = st.state === "running";
+  const say = run ? (st.photos < st.total ? `Making photos: ${st.photos} of ${st.total}.` : "Finishing the masks.") :
+    S.ts.note || (st.state === "failed" ? `It stopped: ${st.message}. Press Make the test set to carry on from there.` :
+    st.state === "stopped" ? "Stopped. Press Make the test set to carry on from there." : "");
+  d.replaceChildren(
+    el("summary", {text: "Try it with a ready-made test set (optional)"}),
+    el("div", {class: "field-hint", text: "Two women, 24 photos each, already captioned and masked. Train it to see " +
+      "what Fizgig LoRA Isolation should give you. If it comes out well and your own LoRA doesn't, look at your " +
+      "photos, captions and settings."}),
+    el("div", {class: "field-hint"}, "Fizgig cuts the photos from clips of the RAVDESS set on Zenodo: about 100 MB to " +
+      "download and about 2 minutes, without the GPU. The licence is for non-commercial use, and these are real " +
+      "people, so don't publish pictures or LoRAs of them. ",
+      el("a", {href: "https://github.com/shootthesound/Fizgig/blob/master/docs/ISOLATION_TEST_SET.md",
+        target: "_blank", rel: "noopener", text: "What to look for in the results"})),
+    el("div", {class: "field-hint", text: `It then fills in the training folder, the Training settings for ${name} ` +
+      "and the sample prompts, in place of what's there now. Training starts only when you press Start."}),
+    el("div", {class: "field-row"},
+      run ? el("button", {class: "btn", text: "Stop", onclick: testSetStop}) :
+        el("button", {class: "btn btn-primary", text: st.made ? "Load the test set" : "Make the test set",
+          disabled: !S.ts.st, onclick: st.made ? testSetUse : testSetMake}),
+      S.ts.undo && !run ? el("button", {class: "btn", text: "Put my settings back", onclick: testSetUndo}) : null),
+    el("div", {class: "field-hint", role: "status", text: say}));
+}
+
+async function testSetPoll() {
+  S.ts.polling = true;
+  try { S.ts.st = await api("/api/isolation_test"); }
+  catch (e) { S.ts.note = e.message; }
+  S.ts.polling = false;
+  testSetDraw();
+  if (S.ts.st && S.ts.st.state === "running") { S.ts.polling = true; setTimeout(testSetPoll, 1500); return; }
+  const want = S.ts.want;
+  S.ts.want = null;
+  if (!want || !S.ts.st || S.ts.st.state !== "done") return;
+  // loaded by itself only when nothing on the form changed while it was made; else the button does it
+  if (want === testSetMark() && ctxKind() === "draft") await testSetUse();
+  else { S.ts.note = "The test set is ready. Press Load the test set to use it."; testSetDraw(); }
+}
+
+async function testSetMake() {
+  S.ts.note = "";
+  try { S.ts.st = await api("/api/isolation_test/make", {family: S.family}); S.ts.want = testSetMark(); }
+  catch (e) { S.ts.note = e.message; }
+  testSetDraw();
+  if (S.ts.want && !S.ts.polling) testSetPoll();
+}
+
+async function testSetStop() {
+  S.ts.want = null;
+  try { S.ts.st = await api("/api/isolation_test/stop", {}); } catch (e) { S.ts.note = e.message; }
+  testSetDraw();
+}
+
+async function testSetUse() {
+  try {
+    if (ctxKind() !== "draft") await ctxSwitch({kind: "draft"});
+    const was = {family: S.family, values: {...defaults(), ...S.values}, image_folder: S.imageFolder};
+    const r = await api("/api/isolation_test/use", {family: S.family, values: S.values});
+    if (S.values.__preset !== r.values.__preset) S.ts.undo = was;        // loaded twice: still your own settings
+    S.ts.note = "Loaded: the training folder, these settings and the sample prompts. Press Start when you're ready.";
+    await loadIntoForm(r);
+    await renderPresets();
+  } catch (e) { S.ts.note = e.message; testSetDraw(); }
+}
+
+async function testSetUndo() {
+  const was = S.ts.undo;
+  S.ts.undo = null;
+  S.ts.note = "Your own settings are back.";
+  await loadIntoForm(was);
+  if (!was.image_folder) { $("imageFolder").value = ""; $("imageFolder").dispatchEvent(new Event("change")); }
+  await renderPresets();
+}
+
 function renderSections(tab, host) {
   host.innerHTML = "";
   if (!S.secShut) S.secShut = {};
@@ -348,7 +444,9 @@ function renderSections(tab, host) {
     // Check a trigger word: after the card's rows, above any fold of its own (the Regularisation dataset)
     if (sec.id === "subjects" && !S.family.startsWith("acestep")) {
       const fold = body.querySelector(":scope > .form-fold");
-      if (fold) body.insertBefore(triggerCheckBlock(), fold); else body.append(triggerCheckBlock());
+      const extra = [triggerCheckBlock()], have = defaults();
+      if ("MASKED_TRAINING" in have && "FAMILY_PEOPLE_MODE" in have) extra.push(testSetBlock());
+      for (const x of extra) if (fold) body.insertBefore(x, fold); else body.append(x);
     }
     const card = el("div", {class: "section-card", id: "sec-" + sec.id, "data-section": sec.id}, head, body);
     show();
@@ -1131,10 +1229,13 @@ async function renderPresets() {
   const names = [...list.builtin, ...list.user];
   sel.value = names.includes(S.values.__preset) ? S.values.__preset : "";
   // the note a model gives one of its presets (MiniMax H3's rank 16: for larger datasets), beside the box
-  const note = () => { $("presetNote").textContent = (Object.fromEntries(S.fam.preset_notes || []))[sel.value] || ""; };
+  const note = () => { $("presetNote").textContent = [(Object.fromEntries(S.fam.preset_notes || []))[sel.value] || "",
+    S.presetBack && S.presetBack === sel.value ? "The normal view starts clean: your settings are back to this preset." : ""]
+    .filter(Boolean).join(" "); };
   note();
   sel.onchange = async () => {
     const name = sel.value;
+    S.presetBack = "";
     note();
     if (!name) return;
     S.values = (await api("/api/preset", {family: S.family, name, values: S.values})).values;
@@ -1155,6 +1256,8 @@ function renderPrefs() {
   if (qt) host.append(qt);                 // between Theme (above) and Web UI
   host.append(webPortCard());
   if (!S.pod) host.append(networkCard());
+  if (!S.pod) host.append(deckCard());
+  if (!S.pod) host.append(statusScreenCard());
   if (!S.onPod && !pageIsElsewhere()) host.append(fileWindowCard());
   host.append(dataFolderCard());
   host.append(outputFolderCard());
@@ -2109,6 +2212,12 @@ const RUN_LABELS = {idle: "Idle", starting: "Starting", running: "Running", paus
 
 async function pollRun() {
   try { S.run = await api("/api/run"); } catch (e) { return; }
+  const dt = S.run.deck_tab;                      // the Stream Deck asked for a tab: show it (not on the first poll)
+  if (dt && dt.at) {
+    if (S.deckTabAt !== undefined && dt.at > S.deckTabAt && dt.tab) showTab(dt.tab);
+    S.deckTabAt = dt.at;
+  } else if (S.deckTabAt === undefined) S.deckTabAt = 0;
+  if (S.run.deck_on && $("tab-studio").classList.contains("active")) deckStudioLoop();   // Studio on the deck
   startupOffer();
   resumeMarks();
   jobPillShow();
@@ -3198,6 +3307,8 @@ async function ctxNormal(stay) {            // stay: the tab you are on is kept 
         if (k && S.values[k] !== undefined) keep[k] = S.values[k];
     let v = {...defaults()};
     const first = S.fam.form.presets[0];
+    // a clean start puts the model's first preset back: say so beside the preset box when that replaces another (#442)
+    S.presetBack = first && S.values.__preset && S.values.__preset !== first.name ? first.name : "";
     if (first) {
       v = (await api("/api/preset", {family: S.family, name: first.name, values: v})).values;
       v.__preset = first.name;
@@ -4489,6 +4600,10 @@ function imageLossTile(im, ymax, run, live) {
   svg.append(zero, line, t);
   const sign = (v) => (v >= 0 ? "+" : "") + v.toFixed(4);
   return el("figure", {class: "gallery-item il-tile"},
+    // a clip (a clip model's training item) shows as a video on its first frame; it plays, muted, under the pointer
+    im.path && /[.]mp4$/i.test(im.path) ? el("video", {muted: true, loop: true, playsInline: true, preload: "metadata",
+      title: im.key, src: `/api/media?path=${encodeURIComponent(im.path)}&t=${encodeURIComponent(TOKEN)}#t=0.1`,
+      onmouseenter: (e) => { e.target.play().catch(() => {}); }, onmouseleave: (e) => e.target.pause()}) :
     im.path ? el("img", {loading: "lazy", alt: im.key, src: `/api/thumb?path=${encodeURIComponent(im.path)}&t=${encodeURIComponent(TOKEN)}`}) :
       el("div", {class: "il-nopic", text: "(not in the training folder now)"}),
     el("figcaption", {},
@@ -4518,6 +4633,7 @@ function imageLossToCaptions(im) {
         return;
       }
       $("capSearch").value = name.replace(/\.[^.]+$/, "");
+      $("capBlankFilter").value = $("capLossFilter").value = "";       // a filter left on would hide the picture
       S.cap.page = 0;
       showTab("captions");
     }});
@@ -6581,7 +6697,8 @@ function prepTest() {
 // A different training folder picked on Start: its subjects (one subject, an ordinary LoRA) and regularisation
 // sets start over for every model, instead of the last run's carrying into a new training (Peter, 4 Dec 2026). The
 // same list as families/form.py's FOLDER_KEYS; the server clears every model's saved copy too.
-const FOLDER_KEYS = ["FAMILY_SUBJECTS", "FAMILY_MULTICONCEPT", "FAMILY_CONCEPT_COUNT", "FAMILY_CONCEPT_DIR",
+const FOLDER_KEYS = ["FAMILY_SUBJECT_FIX", "FAMILY_DOP_TRIGGER", "FAMILY_DOP_CLASS", "FAMILY_SUBJECT_KIND",
+  "FAMILY_SUBJECTS", "FAMILY_MULTICONCEPT", "FAMILY_CONCEPT_COUNT", "FAMILY_CONCEPT_DIR",
   "FAMILY_CONCEPT_DIR3", "FAMILY_CONCEPT_DIR4", "FAMILY_CONCEPT_BALANCE", "FAMILY_SUBJECT_KIND2",
   "FAMILY_SUBJECT_KIND3", "FAMILY_SUBJECT_KIND4", "FAMILY_DOP_TRIGGER2", "FAMILY_DOP_CLASS2",
   "FAMILY_DOP_TRIGGER3", "FAMILY_DOP_CLASS3", "FAMILY_DOP_TRIGGER4", "FAMILY_DOP_CLASS4",
@@ -7087,6 +7204,12 @@ async function studioFamily(res, w, h) {
   // which model previews: the follows-the-Samples-tab families say so; others pick fast or full
   $("stDitRow").style.display = L.follows_samples || !L.dit_fast ? "none" : "";
   $("stDitFast").textContent = L.dit_fast; $("stDitFull").textContent = L.dit_full;
+  {   // the Render with choice as it was left, across launches (kept per model by the radios' change listener). A
+      // clip model saved before it was kept: the full model when its speed box was left at 0
+    const left = (stSaved().dit || {})[L.key] || (L.kind === "video" && Number($("stH3Turbo").value) === 0 ? "full" : "");
+    const r = left && document.querySelector(`input[name="stDit"][value="${left}"]`);
+    if (r) r.checked = true;
+  }
   $("stDitNote").textContent = L.follows_samples && L.follow_ck ? L.follow_ck : L.follows_samples ? `Renders ${L.follow_turbo ? "on the " + L.follow_turbo + ", " : ""}` +
     `${L.follow_steps} steps, CFG ${L.follow_cfg}${L.follow_look ? ", " + L.follow_look : ""} - from this model's Samples tab.` :
     !L.dit_fast ? L.dit_full.replace(", slow", "") : "";
@@ -8952,6 +9075,7 @@ function studioSync(ids) {
     if (!ids || ids.includes(box.dataset.id)) box._rows.forEach((r) => r._sync());
   });
   studioFreezeState();
+  deckStudioReport();
 }
 
 // ---- I'm feeling lucky's pill: how many blocks a roll changes, and Freeze / Unfreeze the ones you've moved ----------
@@ -9173,6 +9297,16 @@ function refStrength(t) { const x = Number(String(t).trim()); return String(t).t
 // a seed box: its number (0 is a seed too), 42 when it holds none
 function seedOf(id) { const n = parseInt($(id).value, 10); return Number.isFinite(n) ? n : 42; }
 
+// All blocks + / − (#441): every block that isn't locked, 0.05 stronger or weaker on the primary. The sliders
+// themselves move, so the preview and Save repaired show the same thing. Blocks the LoRA has nothing in (greyed)
+// stay as they are; a block switched off moves too, so it matches the rest when it's back on. On the sliders'
+// 0.05 grid, within -3..3
+function stNudge(blocks, locks, touched, step) {
+  for (const [id, b] of Object.entries(blocks))
+    if (!locks.has(id) && (!touched || touched.has(id)))
+      b.ps = Math.max(-3, Math.min(3, Math.round((Number(b.ps) + step) * 20) / 20)) || 0;
+}
+
 function studioBulk(kind) {
   const L = S.st.layout;
   // Min / Max as the desktop reads them: within the sliders' -3..3, a box that isn't a number its default, in order
@@ -9188,6 +9322,11 @@ function studioBulk(kind) {
     (kind === "detail" ? tail : main).forEach((id, i) => {
       if (S.st.blocks[id] && !S.st.locks.has(id)) S.st.blocks[id].pe = kind === "detail" ? on : i % 2 === 0;
     });
+    studioSync(); studioCommit(); studioSchedule(); stRemember();
+    return;
+  }
+  if (kind === "up" || kind === "down") {
+    stNudge(S.st.blocks, S.st.locks, S.st.ready ? S.st.primaryBlocks : null, kind === "up" ? 0.05 : -0.05);
     studioSync(); studioCommit(); studioSchedule(); stRemember();
     return;
   }
@@ -9628,6 +9767,7 @@ async function studioPollOnce() {
     $("stReport").href = `/api/studio/report?t=${encodeURIComponent(TOKEN)}`;
   }
   if (st.saved && st.saved.out !== S.st.savedShown) { S.st.savedShown = st.saved.out; studioSavedSay(st.saved); }
+  deckStudioReport();
   const se = st.save_error;                    // a save that failed says so in its card, not "Saving…" for ever (#413)
   if (se && se.n !== S.st.saveErrShown) {
     S.st.saveErrShown = se.n;
@@ -9710,6 +9850,109 @@ async function studioSave(overwrite) {
     $("stSaveMsg").replaceChildren(el("div", {class: "field-hint", text: "Saving…"}));
     studioPoll();
   } catch (e) { $("stSaveMsg").replaceChildren(el("div", {class: "problems", text: e.message})); }
+}
+
+// ---- Studio on the Stream Deck (web/deck/controller.py): while the deck is connected and this tab is Studio, the
+// deck's presses arrive here (/api/deck/studio/wait) and move the sliders as the page's own buttons would; what
+// Studio shows goes back (/api/deck/studio/state) for the deck to draw. Groups: the model's category masters (Klein),
+// else its block groups, a long one in runs of about ten blocks
+function deckStudioZones() {
+  const L = S.st.layout;
+  if (!L) return [];
+  const rgb = (c) => { const m = /var\((--[\w-]+)\)/.exec(c || ""); return m ? themeColor(m[1]) : ""; };
+  if (L.masters.length) return L.masters.map((m) => ({key: "c:" + m.cat, label: m.label, color: rgb(m.color),
+    ids: Object.entries(L.category_of).filter(([, c]) => c === m.cat).map(([id]) => id)}));
+  const out = [], num = (b) => ((/(\d+)\s*$/.exec(b.label) || [])[1] ?? b.label);
+  for (const g of L.groups) {
+    const parts = Math.max(1, Math.round(g.blocks.length / 10));
+    const size = Math.ceil(g.blocks.length / parts);
+    for (let i = 0; i < g.blocks.length; i += size) {
+      const bs = g.blocks.slice(i, i + size);
+      out.push({key: `g:${g.label}:${i}`, color: "", ids: bs.map((b) => b.id),
+        label: parts > 1 ? `${g.label} ${num(bs[0])}–${num(bs[bs.length - 1])}` : g.label});
+    }
+  }
+  return out;
+}
+
+function deckStudioReport() {
+  if (!S.deckStudio || !$("tab-studio").classList.contains("active")) return;
+  clearTimeout(S.deckStudio.rep);
+  S.deckStudio.rep = setTimeout(() => {
+    const L = S.st.layout;
+    if (!L) return;
+    const rgb = (c) => { const m = /var\((--[\w-]+)\)/.exec(c || ""); return m ? themeColor(m[1]) : ""; };
+    const blocks = L.groups.flatMap((g) => g.blocks.map((b) => ({id: b.id, label: b.label, color: rgb(b.color)})));
+    const vals = {};
+    for (const [id, b] of Object.entries(S.st.blocks)) vals[id] = [b.pe, b.ps, b.de, b.ds];
+    const ids = Object.keys(S.st.blocks);
+    api("/api/deck/studio/state", {family: L.key, name: L.name, ready: !!S.st.ready, donor: !!S.st.donor,
+      zones: deckStudioZones(), blocks, vals, primary: [...S.st.primaryBlocks], donorBlocks: [...S.st.donorBlocks],
+      locks: [...S.st.locks], dlocks: [...S.st.dlocks],
+      undo: Math.max(0, S.st.hist.length - 1), redo: S.st.redo.length,
+      fresh: ids.filter((id) => studioTweaked(id, "p") && !S.st.locks.has(id)).length +
+        ids.filter((id) => studioTweaked(id, "d") && !S.st.dlocks.has(id)).length,
+      frozen: S.st.frozen ? S.st.frozen.size + S.st.dfrozen.size : 0,
+      prompt: !!$("stPrompt").value.trim(), status: $("stStatus").textContent,
+      out: ($("stOut").value || "").split(/[\\/]/).pop(), saveMsg: $("stSaveMsg").textContent}).catch(() => {});
+  }, 60);
+}
+
+function deckStudioApply(c) {
+  const L = S.st.layout;
+  if (!L) return;
+  if (c.op === "start") return studioStart();
+  if (!S.st.ready) return;
+  const side = c.side === "d" ? "d" : "p", sv = side === "p" ? "ps" : "ds", en = side === "p" ? "pe" : "de";
+  const has = side === "p" ? S.st.primaryBlocks : S.st.donorBlocks, locks = side === "p" ? S.st.locks : S.st.dlocks;
+  const zone = c.zone ? (deckStudioZones().find((z) => z.key === c.zone) || {ids: []}).ids : c.block ? [c.block] : [];
+  const ids = zone.filter((id) => S.st.blocks[id] && has.has(id) && !locks.has(id));
+  const settle = () => {                           // one undo step for a run of presses
+    clearTimeout(S.deckStudio.commit);
+    S.deckStudio.commit = setTimeout(studioCommit, 700);
+  };
+  if (c.op === "nudge" && ids.length) {
+    // each block moves by the step (the group's shape kept), within -3..3; a block that's off comes on
+    for (const id of ids) {
+      const b = S.st.blocks[id];
+      b[sv] = Math.max(-3, Math.min(3, Math.round((b[sv] + c.delta) * 100) / 100));
+      b[en] = true;
+    }
+    studioSync(); studioSchedule(true); settle();
+  } else if (c.op === "set" && ids.length) {           // a status screen's slider dragged: the group's mean goes there
+    const mean = ids.reduce((a, id) => a + S.st.blocks[id][sv], 0) / ids.length;
+    for (const id of ids) {
+      const b = S.st.blocks[id];
+      b[sv] = Math.max(-3, Math.min(3, Math.round((b[sv] + c.value - mean) * 100) / 100));
+      b[en] = true;
+    }
+    studioSync(); studioSchedule(true); settle();
+  } else if (c.op === "toggle" && ids.length) {
+    const on = !ids.some((id) => S.st.blocks[id][en]);
+    for (const id of ids) S.st.blocks[id][en] = on;
+    studioSync(); studioSchedule(); studioCommit();
+  } else if (c.op === "one" && ids.length) {          // the group (or block) back to 1, on
+    for (const id of ids) Object.assign(S.st.blocks[id], {[sv]: 1, [en]: true});
+    studioSync(); studioSchedule(); studioCommit();
+  } else if (c.op === "undo" || c.op === "redo") studioUndo(c.op === "redo");
+  else if (c.op === "lucky") studioBulk("lucky");
+  else if (c.op === "reset") studioBulk("reset");
+  else if (c.op === "freeze") studioFreeze(!!c.on);
+  else if (c.op === "save") studioSave(false);
+  if (L.masters.length) studioMastersFollow();
+}
+
+async function deckStudioLoop() {
+  if (S.deckStudio) return;
+  S.deckStudio = {};
+  deckStudioReport();
+  while (S.run && S.run.deck_on && $("tab-studio").classList.contains("active")) {
+    let r;
+    try { r = await api("/api/deck/studio/wait"); } catch (e) { await new Promise((ok) => setTimeout(ok, 2000)); continue; }
+    for (const c of r.cmds || []) { try { await deckStudioApply(c); } catch (e) { /* the deck shows the result */ } }
+    deckStudioReport();
+  }
+  S.deckStudio = null;
 }
 
 // ---- the preview kept in view: the Preview card's panes moved into a panel that floats (move it, resize it from the
@@ -9959,7 +10202,8 @@ function wireStudio() {
       catch (e) { $("stStatus").textContent = e.message; return; }
     }
     if (!p) return;
-    $("stUpDen").value = p.den;                                // the size is yours: no preset sets it $("stUpSteps").value = p.steps; $("stUpSec").value = p.sec || ""; $("stUpBias").value = p.bias || 0;
+    // the size is yours: no preset sets it
+    $("stUpDen").value = p.den; $("stUpSteps").value = p.steps; $("stUpSec").value = p.sec || ""; $("stUpBias").value = p.bias || 0;
     $("stUpAdv").checked = !!p.adv; S.st.upLow = Number(p.low) || 0; $("stUpRangeRow").hidden = !p.adv;
     $("stUpFirst").checked = p.first !== false; $("stUpLast").checked = p.last !== false;
     for (const [id, g] of [["stUpGuide", p.guide], ["stUpGuideL", p.guideL]])                       // a preset of yours
@@ -10243,6 +10487,9 @@ function wireStudio() {
   $("stH3Turbo").addEventListener("input", () => { studioNegRow(); studioClipNote(); });
   $("stH3Steps").addEventListener("input", studioClipNote);
   document.querySelectorAll('input[name="stDit"]').forEach((r) => r.addEventListener("change", () => {
+    if (r.checked && S.st.layout) {
+      try { const d = stSaved(); d.dit = d.dit || {}; d.dit[S.st.layout.key] = r.value; localStorage.setItem(ST_KEY, JSON.stringify(d)); } catch (e) { /* private window */ }
+    }
     // a video model renders from the clip row's Steps and speed-LoRA boxes: Preview with sets them - the fast loop
     // (its steps at its strength) or the full model (its own steps, the speed LoRA off, so CFG and the negative apply)
     const L = S.st.layout, V = L && L.kind === "video" ? L.video : null;
@@ -10283,7 +10530,8 @@ const capItemFolder = (it) => it.path.slice(0, it.path.length - it.name.length -
 
 function capSettings() {
   return {trigger: $("capTrigger").value, model: $("capModel").value, task: $("capTask").value,
-    tokens: $("capTokens").value, overwrite: $("capOverwrite").checked, songWords: $("capSongWords").value,
+    tokens: $("capTokens").value, overwrite: $("capOverwrite").checked, revise: $("capRevise").checked,
+    songWords: $("capSongWords").value,
     skipCjk: $("capSkipCjk").checked, perPage: $("capPerPage").value, concept: $("capConcept").value.trim(),
     threshold: $("capThreshold").value, leaveOut: $("capLeaveOut").value, underscores: $("capUnderscores").checked,
     frames: $("capFrames").value, extras: (S.capSaved || {}).extras || {}};
@@ -10395,6 +10643,7 @@ async function loadCaptionOptions() {
     "Florence-2 downloads itself the first time.";
   if (S.trigger !== undefined) $("capTrigger").value = S.trigger;      // the training folder's word
   if (saved.overwrite !== undefined) $("capOverwrite").checked = saved.overwrite;
+  if (saved.revise !== undefined) $("capRevise").checked = saved.revise;
   if (saved.skipCjk !== undefined) $("capSkipCjk").checked = saved.skipCjk;
   if (saved.perPage) { $("capPerPage").value = saved.perPage; CAP_PAGE = Number(saved.perPage) || 12; }
   fillTasks(saved.task);
@@ -10495,6 +10744,7 @@ function fillTasks(want) {
   task.value = labels.concat(own).includes(want) ? want : (qwenOn() ? o.default_instruction_task : d.default_task);
   capExtrasFill();
   $("capEditInstr").style.display = qwenOn() ? "" : "none";
+  $("capReviseBox").style.display = qwenOn() ? "" : "none";     // a tagger has no instruction to hand a caption in
   $("capTaskHint").style.display = qwenOn() && $("capTask").closest(".field-row").style.display !== "none" ? "" : "none";
   $("capInstrBox").style.display = "none";
 }
@@ -10550,6 +10800,79 @@ async function saveInstr(text) {
   $("capInstrStatus").textContent = "Saved.";
 }
 
+// Instructions kept under names of your own (#461): Load puts one in the box above, where Save instructions makes
+// it this task's; Save as keeps the box's text under a name; Rename and Delete act on the one chosen. Shared by every
+// task and captioner, as the Samples tab's prompt sets are by every model
+function capInstrSetsBar() {
+  const pick = el("select", {"aria-label": "Saved instructions"});
+  const ask = el("div"), msg = el("span", {class: "field-hint"});
+  const chosen = () => { load.disabled = ren.disabled = del.disabled = !pick.value; };
+  const fill = (sets, name) => {
+    pick.replaceChildren(el("option", {value: "", text: sets.length ? "Choose one…" : "None saved yet"}),
+      ...sets.map((n) => el("option", {value: n, text: n})));
+    pick.value = sets.includes(name) ? name : "";
+    chosen();
+  };
+  const named = (title, start, go, replace) => {     // a name box under the bar: Save as and Rename share it
+    if (ask.childNodes.length) { ask.replaceChildren(); return; }
+    const name = el("input", {type: "text", class: "w-path", placeholder: title, value: start});
+    const note = el("span", {class: "field-hint"});
+    const run = async (overwrite) => {
+      const n = name.value.trim();
+      if (!n) { note.textContent = "Type a name first."; return; }
+      try {
+        const d = await go(n, !!overwrite);
+        if (d.exists) {
+          note.replaceChildren(document.createTextNode(`There's one called ${n} already. `),
+            replace ? el("button", {class: "btn btn-sm btn-danger", text: "Replace it", onclick: () => run(true)})
+              : document.createTextNode("Pick another name."));
+          return;
+        }
+        fill(d.sets, n); ask.replaceChildren();
+      } catch (e) { note.textContent = e.message; }
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") run(false); });
+    ask.replaceChildren(el("div", {class: "field-row"}, name,
+      el("button", {class: "btn btn-sm btn-primary", text: "Save", onclick: () => run(false)}),
+      el("button", {class: "btn btn-sm", text: "Cancel", onclick: () => ask.replaceChildren()}), note));
+    name.focus(); name.select();
+  };
+  const load = el("button", {class: "btn btn-sm", text: "Load", onclick: async () => {
+    try {
+      $("capInstr").value = (await api("/api/caption_set", {name: pick.value})).text;
+      msg.textContent = `Loaded ${pick.value} into the box. Save instructions makes it this task's.`;
+    } catch (e) { msg.textContent = e.message; }
+  }});
+  const saveAs = el("button", {class: "btn btn-sm", text: "Save as…", onclick: () =>
+    named("A name for these instructions", pick.value, async (n, overwrite) => {
+      const d = await api("/api/caption_set/save", {name: n, text: $("capInstr").value, overwrite});
+      if (!d.exists) msg.textContent = `Saved as ${n}: any task's instructions box can load it.`;
+      return d;
+    }, true)});
+  const ren = el("button", {class: "btn btn-sm", text: "Rename…", onclick: () => {
+    const was = pick.value;
+    named("Its new name", was, async (n) => {
+      const d = await api("/api/caption_set/rename", {name: was, new: n});
+      if (!d.exists) msg.textContent = `${was} is now ${n}.`;
+      return d;
+    });
+  }});
+  const del = el("button", {class: "btn btn-sm", text: "Delete", onclick: () => {
+    const name = pick.value;
+    ask.replaceChildren(el("div", {class: "field-row"}, el("span", {class: "field-hint", text: `Delete ${name}?`}),
+      el("button", {class: "btn btn-sm btn-danger", text: "Delete", onclick: async () => {
+        try { fill((await api("/api/caption_set/delete", {name})).sets); msg.textContent = `Deleted ${name}.`; }
+        catch (e) { msg.textContent = e.message; }
+        ask.replaceChildren();
+      }}),
+      el("button", {class: "btn btn-sm", text: "Cancel", onclick: () => ask.replaceChildren()})));
+  }});
+  pick.addEventListener("change", () => { chosen(); ask.replaceChildren(); });
+  api("/api/caption_sets").then((d) => fill(d.sets)).catch(() => fill([]));
+  return el("div", {}, el("div", {class: "field-row"}, el("span", {class: "field-label", text: "Saved instructions:"}),
+    pick, load, saveAs, ren, del, msg), ask);
+}
+
 const capExt = () => {                    // Training > Other Options > Caption Extension (.txt unless set)
   let e = String(S.values.DATASET_CAPTION_EXT || ".txt").trim();
   if (e && !e.startsWith(".")) e = "." + e;
@@ -10566,6 +10889,8 @@ function capJobBody(extra = {}) {
     // Add as another line greys Overwrite out: a static or song caption then writes only the files without one
     trigger: $("capTrigger").value, overwrite: $("capOverwrite").checked && !$("capAddLine").checked,
     add_line: $("capAddLine").checked,
+    // Revise: for a captioner that follows instructions, and not while a caption is being added as another line
+    revise: $("capRevise").checked && qwenOn() && !$("capAddLine").checked,
     ...extra};
 }
 
@@ -10673,8 +10998,19 @@ async function loadCaptions() {
   S.cap.items = r.items;                      // the pictures, then the largest detail crops (it.crop: their folder)
   // the loss watch's verdicts for these pictures, from the run training on this folder or its last run with a log
   S.cap.loss = await api(`/api/captions/loss?folder=${encodeURIComponent(capFolder())}`).catch(() => ({items: {}}));
+  capBlankFilterFill();
   capLossFilterFill();
   renderCaptions();
+}
+
+// the Captions filter (above Loss watch): the files still to caption, with their count; greyed out, and back on All
+// files, when every file has one (#475). Counted when the captions load, so a file you just captioned stays on show
+const capBlank = (i) => !(i.caption || "").trim();
+function capBlankFilterFill() {
+  const sel = $("capBlankFilter"), n = S.cap.items.filter(capBlank).length;
+  sel.options[1].textContent = `Without a caption (${n})`;
+  sel.disabled = !n;
+  if (!n) sel.value = "";
 }
 
 // the Loss watch filter (between Sort and View): All pictures, then each verdict the pictures here have, worst
@@ -10746,6 +11082,8 @@ function renderCaptions() {
   const q = capQuery();
   const all = S.cap.items;
   let items = q ? all.filter((i) => i.name.toLowerCase().includes(q) || (i.caption || "").toLowerCase().includes(q)) : all;
+  const bf = $("capBlankFilter").value;          // the Captions filter: the files still to caption
+  if (bf) items = items.filter(capBlank);
   const lf = $("capLossFilter").value;           // the Loss watch filter: one verdict's pictures
   if (lf) items = items.filter((i) => ((((S.cap.loss || {}).items || {})[capLossKey(i)] || {}).verdict || "mid") === lf &&
     ((S.cap.loss || {}).items || {})[capLossKey(i)]);
@@ -10761,14 +11099,14 @@ function renderCaptions() {
   }
   const pages = Math.max(1, Math.ceil(items.length / CAP_PAGE));
   S.cap.page = Math.min(S.cap.page, pages - 1);
-  const missing = all.filter((i) => i.caption === null).length;
+  const missing = all.filter(capBlank).length;
   // Add text's Every line choice: only where some caption has several lines
   const multi = all.filter((i) => capLines(i.caption) > 1).length;
   $("frEachLineRow").hidden = !multi;
   if (!multi) $("frEachLine").checked = false;
   capLinesWarn();
   $("captionsSummary").textContent = `${all.length} files${missing ? `, ${missing} without a caption` : ""}` +
-    (q || lf ? ` · ${items.length} match` : "") + (pages > 1 ? ` · page ${S.cap.page + 1} of ${pages}` : "");
+    (q || bf || lf ? ` · ${items.length} match` : "") + (pages > 1 ? ` · page ${S.cap.page + 1} of ${pages}` : "");
   $("capPrev").disabled = S.cap.page === 0; $("capNext").disabled = S.cap.page >= pages - 1;
   host.classList.toggle("captions-as-table", $("capView").value === "table");
   if ($("capView").value === "table") {
@@ -11083,6 +11421,7 @@ function wireCaptions() {
     capLinesWarn();
   });
   $("capOverwrite").addEventListener("change", capLinesWarn);
+  $("capRevise").addEventListener("change", saveCapSoon);
   for (const id of ["capTrigger", "capTokens", "capOverwrite", "capSongWords", "capSkipCjk", "capThreshold", "capLeaveOut",
                     "capUnderscores", "capFrames"])
     $(id).addEventListener("change", saveCapSoon);
@@ -11112,6 +11451,7 @@ function wireCaptions() {
   $("capExtraOwn").addEventListener("input", () => { capSentShow(); capExtrasSave(); });
   $("capConcept").addEventListener("input", capSentShow);
   $("capInstrSave").addEventListener("click", () => saveInstr($("capInstr").value));
+  $("capInstrSets").replaceChildren(capInstrSetsBar());
   $("capInstrReset").addEventListener("click", () => saveInstr(""));
   $("capAll").addEventListener("click", () => capRun("/api/captions/ai", capJobBody()));
   $("capQueue").addEventListener("click", async () => {      // this caption job, in the queue (to-do #14)
@@ -11144,6 +11484,7 @@ function wireCaptions() {
   $("frApply").addEventListener("click", held($("frApply"), () => findReplace(true)));
   $("capSearch").addEventListener("input", debounce(() => { S.cap.page = 0; renderCaptions(); }, 250));
   $("capSort").addEventListener("change", () => { S.cap.page = 0; renderCaptions(); });
+  $("capBlankFilter").addEventListener("change", () => { S.cap.page = 0; renderCaptions(); });
   $("capLossFilter").addEventListener("change", () => { S.cap.page = 0; renderCaptions(); });
   $("captionsGrid").addEventListener("mouseover", capLossTip);       // a loss-watch pill's words, on hover
   $("captionsGrid").addEventListener("mouseleave", capLossTip);
@@ -12075,7 +12416,8 @@ function pickDraw() {
   if (!d.key) {
     $("pickList").replaceChildren(...fits.map((g) => el("div", {class: "pod-row"}, el("span", {class: "pod-dot"}),
       el("div", {class: "pod-main"}, el("div", {class: "pod-name", text: `${card(g)} · ${g.vram} GB${n === 2 ? " each" : ""}`}),
-        el("div", {class: "field-hint", text: speedText(g)})), el("div", {class: "pod-btns"}, deploy(g)))));
+        el("div", {class: "field-hint", text: [speedText(g), g.note].filter(Boolean).join(". ")})),
+      el("div", {class: "pod-btns"}, deploy(g)))));
     $("pickNote").textContent = "Add your RunPod API key above to see which cards are free right now, their prices and what a run costs on each.";
     return;
   }
@@ -12089,11 +12431,12 @@ function pickDraw() {
     rows.push({g, o, run: g.speed ? o.price * hours / (g.speed * both) : null});
   }
   rows.sort((a, b) => (a.run === null) - (b.run === null) || (a.run ?? a.o.price) - (b.run ?? b.o.price));
-  const shown = S.pick.all ? rows : rows.slice(0, 5);
+  // the best 5, and any card with a note of its own (the B300, for full fine-tunes), which a run's price alone hides
+  const shown = S.pick.all ? rows : rows.filter((r, i) => i < 5 || r.g.note);
   $("pickList").replaceChildren(...shown.map(({g, o, run}, i) => {
     const sub = [`$${o.price.toFixed(2)}/hr`, o.cloud === "secure" ? "Secure Cloud" : "Community Cloud (pick it on RunPod's page)",
       o.stock && o.stock !== "Low" ? `${o.stock.toLowerCase()} stock` : "", speedText(g),
-      run !== null ? `≈ $${run.toFixed(2)} a run` : ""].filter(Boolean).join(" · ");
+      run !== null ? `≈ $${run.toFixed(2)} a run` : ""].filter(Boolean).join(" · ") + (g.note ? `. ${g.note}` : "");
     return el("div", {class: "pod-row"}, el("span", {class: "pod-dot ok"}),
       el("div", {class: "pod-main"}, el("div", {class: "pod-name"}, `${card(g)} · ${g.vram} GB${n === 2 ? " each" : ""}`,
         ...(i === 0 && run !== null ? [el("span", {class: "pick-best", text: "Best value"})] : [])),
@@ -13248,10 +13591,15 @@ function wireLightbox() {
     });
     lightboxShow(imgs.indexOf(img));
   });
-  // a click on the picture closes it at fit; zoomed, the picture is for moving around (a drag never closes it)
+  // a click on the picture closes it at fit; zoomed, the picture is for moving around (a drag never closes it). The
+  // close waits a moment on the picture itself: a double-click is two clicks first, and the first one closed the
+  // viewer before the double-click could zoom to 1:1 (#467). A click beside the picture closes at once
+  let lbCloseSoon = 0;
   $("lightbox").addEventListener("click", (e) => {
     if (e.target.id === "lightboxImg" && (S.lb.z.s > 1 || S.lb.dragged)) { S.lb.dragged = false; return; }
-    if (e.target.id === "lightbox" || e.target.id === "lightboxImg") lightboxClose();
+    clearTimeout(lbCloseSoon);
+    if (e.target.id === "lightboxImg") lbCloseSoon = setTimeout(lightboxClose, 300);
+    else if (e.target.id === "lightbox") lightboxClose();
   });
   const lbImg = $("lightboxImg");
   lbImg.addEventListener("wheel", (e) => {
@@ -13260,6 +13608,7 @@ function wireLightbox() {
   }, {passive: false});
   lbImg.addEventListener("dblclick", (e) => {
     e.preventDefault();
+    clearTimeout(lbCloseSoon);                       // its two clicks asked to close: it zooms, it doesn't close
     const one = 1 / lbFit();                         // 1:1 pixels (or 2x when the picture is smaller than the screen)
     lbZoomTo(S.lb.z.s > 1.01 ? 1 : Math.max(one, 2), e.clientX, e.clientY);
   });

@@ -1571,16 +1571,22 @@ def remote_get(url, items, run="", family=""):
     def work():
         try:
             for i in items:
-                name = os.path.basename(str(i["path"]))
-                if not _SAFE.match(name) or not name.endswith(".safetensors"):
+                name = str(i["path"]).replace("\\", "/").rsplit("/", 1)[-1]
+                if not _SAFE_FILE.match(name) or not name.endswith(".safetensors"):
                     continue
                 dest = os.path.join(folder, name)
-                if os.path.isfile(dest) and os.path.getsize(dest) == int(i.get("size") or -1):
+                # its saved time travels with it: a run trained again under the same name makes files of the same size
+                if (os.path.isfile(dest) and os.path.getsize(dest) == int(i.get("size") or -1)
+                        and abs(os.path.getmtime(dest) - float(i["time"])) < 2):
                     _remote["done"] += os.path.getsize(dest)
                     continue
                 _remote["name"] = name
                 c.download("/api/download?path=" + urllib.parse.quote(str(i["path"])), dest,
                            lambda n: _remote.__setitem__("done", _remote["done"] + n))
+                if os.path.getsize(dest) != int(i["size"]):       # cut off, or an error in its place: never kept
+                    os.remove(dest)
+                    raise ValueError(f"{name} didn't arrive whole. Try again.")
+                os.utime(dest, (float(i["time"]), float(i["time"])))
             _light_text_encoder(family)
             _remote["state"] = "done"
         except Exception as e:
@@ -4319,7 +4325,8 @@ def move_in(body):
                 for f in desc.model_files if f.role == role and paths.get(st)}     # the files the run came with
         rec["batch"] = batch_plan.fit(desc, v, s.gpu_env(dict(os.environ, PYTHONPATH=os.path.join(s.BASE_DIR, "src")),
                                                          prefs),
-                                      files=batch_plan.models(desc, lambda k: sent.get(k) or s.pref_path(prefs, k)))
+                                      files=batch_plan.models(desc, lambda k: sent.get(k) or s.pref_path(prefs, k)),
+                                      send_only=str(prefs.get("send_only_block_swap", "0")).strip() in ("1", "True", "true"))
         if rec["batch"] > 1 and desc.batch_auto:
             # a model with a measured fastest batch (Batch size Auto's) takes that, not the largest that fits: past it
             # a picture trains no faster and the memory is better spent going without checkpointing

@@ -1,9 +1,112 @@
 """The Start tab's News card: newest first. Each item is a date, a title, a body (plain text, paragraphs split on a
-blank line) and optional links ({"text", "href"}). The card shows the newest few; the full articles are docs/NEWS.md."""
+blank line) and optional links ({"text", "href"}). The card shows the newest few; the full articles are docs/NEWS.md.
+An item with "keep_until" (YYYY-MM-DD) stays on the card until that day, however many newer items arrive."""
+import datetime
 
 _ARTICLE = "https://github.com/shootthesound/Fizgig/blob/master/docs/NEWS.md"
 
 NEWS = [
+    {
+        "date": "29 Dec 2026",
+        "title": "New AMD installs work again",
+        "body": (
+            "The AMD installer finishes again on Linux and Windows. Since 17 December it stopped with an error about "
+            "amdclang++. An AMD install that already works isn't affected.\n\n"
+            "Also: captions changed during a run work on MiniMax H3 with a 16 GB card and on edit LoRAs, LoRA Isolation "
+            "keeps its trigger words when you change the previews, and training folder downloads on a pod carry on after "
+            "a stop."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#29-dec-2026-new-amd-installs-work-again"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v10.0.1"}],
+    },
+    {
+        "date": "24 Dec 2026",
+        "title": "Fizgig 10",
+        "body": (
+            "Your Stream Deck, a spare screen or your phone as Fizgig's controls: watch a run, steer it and work Studio's "
+            "sliders from any of them. Choose what every key and card does in Fizgig's own editors. Switch them on in "
+            "Preferences, under Stream Deck and Status screen.\n\n"
+            "Also: SenseNova U1.6 trains past its first preview on cards under 20 GB, with quicker presets and previews up "
+            "to 4096 a side."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#24-dec-2026-fizgig-10"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v10.0.0"}],
+    },
+    {
+        "date": "23 Dec 2026",
+        "title": "SenseNova U1.6",
+        "body": (
+            "SenseNova's 8B image model trains in Fizgig: LoRA, LoKR, sliders, edit LoRAs and masked training, from a "
+            "12 GB card with about 11 GB free. Download it in Preferences.\n\n"
+            "Studio, LoRA Royale, the Profiler and Extract all work with it, with previews in 8 steps on its Turbo LoRA. "
+            "Also: Krea 2's memory plan allows for very long captions, and a round of smaller fixes."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#23-dec-2026-sensenova-u16"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v9.9.9"}],
+    },
+    {
+        "date": "19 Dec 2026",
+        "title": "Saved caption instructions, and Revise for captions you already have",
+        "body": (
+            "The Captions tab keeps an AI caption task's instructions under names of your own, to load into any "
+            "task later.\n\n"
+            "A new tick, Revise each file's existing caption, hands the captioner the caption a file already has to "
+            "correct against the picture. Also: a double-click in the picture viewer zooms again, and the per-image "
+            "loss window shows clips as videos."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#19-dec-2026-saved-caption-instructions-and-revise-for-captions-you-already-have"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v9.9.8"}],
+    },
+    {
+        "date": "16 Dec 2026",
+        "title": "An Ideogram training crash fixed, and one set of sample prompts for a whole queue",
+        "body": (
+            "Ideogram 4.6 trains again from the smaller download: a run from ComfyUI's int8 file on a card that "
+            "needs block swap stopped at its first step.\n\n"
+            "Write {trigger} in a Samples prompt and each run puts its own trigger word there, so one set of "
+            "prompts serves a whole queue. Also: switching models keeps your preset, and Studio remembers which "
+            "model it renders with."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#16-dec-2026-an-ideogram-training-crash-fixed-and-one-set-of-sample-prompts-for-a-whole-queue"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v9.9.7"}],
+    },
+    {
+        "date": "11 Dec 2026",
+        "keep_until": "2027-01-01",
+        "title": "A better Ideogram training adapter, and Krea 2 fine-tuning on a B300",
+        "body": (
+            "Ideogram 4.6 gets a smaller, better training adapter: better likeness, more real skin texture and "
+            "lighting that follows the prompt. The updater switches you over.\n\n"
+            "A full fine-tune of Krea 2 took 49 minutes on a B300 and 7.7 hours on an RTX 5090, and cost less; for a "
+            "LoRA, a 5090 is the better buy. Also a Krea 2 Fine-tune preset and the B300 in the Pods tab."
+        ),
+        "links": [{"text": "Read the write-up",
+                   "href": "https://github.com/shootthesound/Fizgig/blob/master/docs/B300_FINETUNE.md"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v9.9.6"}],
+    },
+    {
+        "date": "10 Dec 2026",
+        "title": "Ideogram 4.6 training adapter",
+        "body": (
+            "Following last night's Ideogram 4.6 support, its LoRAs and fine-tunes now train with Fizgig's own training "
+            "adapter: skin keeps its real texture through training, and likeness arrives sooner.\n\n"
+            "It downloads with the other Ideogram files, and the updater adds it if you already have Ideogram 4.6."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#10-dec-2026-ideogram-46-training-adapter"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v9.9.5"}],
+    },
+    {
+        "date": "9 Dec 2026",
+        "title": "Ideogram 4.6",
+        "body": (
+            "Ideogram's 9.3B text-to-image and editing model trains in Fizgig: LoRA, LoKR, sliders, edit LoRAs and "
+            "fine-tunes, with Studio's full block controls. It renders in 12 steps without CFG.\n\n"
+            "Auto fits it from 8 GB cards up. It is under Ideogram's non-commercial licence: accept it on Hugging Face "
+            "and add your token in Preferences."
+        ),
+        "links": [{"text": "Read more", "href": _ARTICLE + "#9-dec-2026-ideogram-46"},
+                  {"text": "Release notes", "href": "https://github.com/shootthesound/Fizgig/releases/tag/v9.9.4"}],
+    },
     {
         "date": "4 Dec 2026",
         "title": "Faster masked training, and Prodigy + Schedule-Free",
@@ -560,3 +663,11 @@ NEWS = [
         "links": [{"text": "Read more", "href": _ARTICLE + "#19-oct-2026-moss-image-training-fixed"}],
     },
 ]
+
+
+def shown(today=None, count=3):
+    """The items the card shows: the newest `count`, with any older item still inside its keep_until taking the last
+    places, so a kept item is never pushed off by newer ones."""
+    today = today or datetime.date.today().isoformat()
+    kept = [n for n in NEWS[count:] if n.get("keep_until", "") > today][:count]
+    return NEWS[:count - len(kept)] + kept

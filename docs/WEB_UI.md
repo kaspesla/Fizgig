@@ -269,14 +269,77 @@ The Image Prep tab: resize and convert to PNG, face close-ups, the What will hap
 The Captions tab's captioning tools run on the machine running Fizgig:
 
 - **Caption All (AI)** with Qwen3-VL (the Krea 2 text encoder from Preferences, or your secondary captioning model), Florence-2, **JoyCaption Beta One** (an 8B captioner made for training captions, good with people, mirrors and every style; it follows the same instructions as Qwen3-VL, downloads 16 GB the first time, and runs in 4-bit on cards under about 19 GB free), or the **WD EVA02 tagger** for booru tags (1girl, long hair, smile…), which anime and illustration models such as Anima were trained on. Choose a task, trigger word, length and Overwrite. With JoyCaption the task menu also has JoyCaption's own caption types (Descriptive, Straightforward, Stable Diffusion prompt, MidJourney prompt, Art critic) with a **Length**, and **extra options** to tick (lighting, camera angle, shot type…) that are added to whichever instruction you pick. Anything else you want it told, including the options left out of the list, goes in the box under the ticks, written as plain sentences ("Mention the colour of her eyes."); they go straight after the main instruction, before the ticked ones. The line under the box shows exactly what it's told. **Edit as Custom…** copies one of its types into Custom… to change it; for the tagger, **Keep tags scoring** (0.35 by default: higher keeps only the tags it's sure of), **Leave out** (tags never to write, like watermark) and whether to keep underscores. Florence-2, JoyCaption and the tagger download themselves the first time, or ahead of time from Preferences (the Captioning models card's Other captioning models, a Download button each), to have them ready or to caption without internet. **Secondary captioning model** (Preferences, the Captioning model card) is optional and takes only a Qwen3-VL file: set it to Qwen3-VL 8B, the bigger model of the same family (Qwen Image 2.1's text encoder), for more detailed captions. The card links the two builds Fizgig reads, fp8 (10.6 GB, about 10.5 GB of VRAM) and bf16 (17.5 GB, about 17 GB); download one and choose it. While it's set it takes the Krea 2 text encoder's place wherever Qwen3-VL captions, the Captions tab's Qwen3-VL and the trainer's auto-recaption (which always uses Qwen3-VL, whatever the Captions tab is set to); empty it to go back to the Krea 2 text encoder. On a card with less VRAM than it needs, it keeps what fits and streams the rest from system RAM, more slowly. **Edit instructions…** changes what the captioner is told for a task: one text for every captioner that follows instructions (Qwen3-VL and JoyCaption), shared with the trainer's auto-recaption. **Static Caption All** gives every file just the trigger word. **Add as another line** (under Overwrite) keeps each file's caption and adds the new one on a line of its own, for [several captions per picture](TRAINING.md#several-captions-per-picture). For a model that trains on clips (MiniMax H3), **Frames per clip** (Qwen3-VL only) hands the captioner 4 or 8 frames from through each clip, in order, so the caption says what happens in it (the movement, the actions, what changes), not only how one moment looks; 1 is the middle frame, as before. Pictures are captioned as before. More frames take longer and a little more memory.
+- **Saved instructions** (under **Edit instructions…**): keep a captioner's instructions under names of your own. **Save as…** stores the text in the box, **Load** puts a saved one back in the box (then **Save instructions** makes it that task's), and **Rename…** and **Delete** act on the one chosen. They're shared by every task and every captioner that follows instructions.
+- **Revise each file's existing caption** (a tick under Overwrite, for captioners that follow instructions: Qwen3-VL and JoyCaption): the captioner is shown each file's caption as well as its picture and corrects it. What's false for the picture is changed; what's true stays in the same words, names and style words included. Use it when the old captions name things the captioner can't tell apart by itself. A file with no caption yet is captioned from scratch. It replaces the existing caption, and it isn't used while **Add as another line** is ticked.
 - **Add to queue** (beside Caption All) lines up an AI caption job for the training folder with the tab's settings, in the same queue as runs: queue it, then queue the run that trains on the captions, and the run waits until the captions are done. It starts at once if nothing is training. Stop holds the queue, as for a run, and a caption job that fails counts as failed. In the queue it reads **AI captions · folder**. Pick it in the pill (or **Edit** on its queue row) and the Captions tab shows its folder and settings: change them and **Save to queue** keeps them, in its place. Meanwhile the other tabs show its folder and the Training tab can't be changed or started; your own Captions tab settings are kept aside and come back when you switch away.
 - The model stays loaded between batches, so **Re-caption** on a single file is quick; **Unload Model** frees its memory, and it unloads itself before any run starts.
 - **Caption every song** (ACE-Step), **Bilingual** (adds a Chinese translation to each caption) and **Find & Replace** with a preview.
-- The captions below can be searched and sorted, a page at a time (Per page, or Go to page); edit any of them and press Save. Each caption box is as tall as its caption, so the whole caption shows, and grows as you type. Click a picture to open it big with its caption: on a wide window the caption sits beside it at full height, otherwise under it, with the picture shrinking to give the caption room. There the caption is edited a line at a time, like the cards; empty lines are dropped, and **Join lines** (shown with two lines or more) makes it one line, its lines joined with spaces. **⬇ Folder (.zip)** downloads the training folder - its pictures, clips and songs with their captions - and **⬇ Captions only** just the captions: the easy way to take a captioned dataset home from a pod.
+- The captions below can be searched and sorted, a page at a time (Per page, or Go to page); edit any of them and press Save. **Captions: Without a caption** shows only the files that still need one. Each caption box is as tall as its caption, so the whole caption shows, and grows as you type. Click a picture to open it big with its caption: on a wide window the caption sits beside it at full height, otherwise under it, with the picture shrinking to give the caption room. There the caption is edited a line at a time, like the cards; empty lines are dropped, and **Join lines** (shown with two lines or more) makes it one line, its lines joined with spaces. **⬇ Folder (.zip)** downloads the training folder - its pictures, clips and songs with their captions - and **⬇ Captions only** just the captions: the easy way to take a captioned dataset home from a pod.
 
 With a run training, captioning only starts if the card has room for it beside the run.
 
 <p align="center"><img src="assets/screenshots/captions.png" alt="Captions: every picture with its caption, to read and edit" width="800"></p>
+
+## Stream Deck
+
+Fizgig can run an Elgato Stream Deck plugged into the computer it runs on, with no Elgato software. In **Preferences > Stream Deck**, switch your deck on. Fizgig takes over the whole deck while it's on; switch it off to give the deck back. Several decks can be on at once, each with its own setup.
+
+While the Elgato Stream Deck app is running, Fizgig leaves the deck to it and Preferences says so. Quit Elgato's app (its tray icon > Quit) and Fizgig takes the deck within a few seconds.
+
+It has been tried on the 15-key Stream Deck. The MK.2, XL, +, Neo and Mini are written from their documented protocol and not yet tried on real ones; Preferences says so beside one of these.
+
+<p align="center"><img src="assets/hardware/prefs.png" alt="Preferences: the Stream Deck and Status screen cards" width="760"></p>
+
+### Choosing what your keys do
+
+**Shows** picks a setup. **Fizgig's own** has pages for Training, Samples and Studio and keys for Fizgig's tabs, and fits itself to any size of deck. **Just training** keeps to the run: its numbers, buttons and previews on a single page (more on a small deck), whichever tab you're on.
+
+**Customise** opens the editor. Your deck shows each change as you make it, and pressing a key on the deck picks that key in the editor.
+
+<p align="center"><img src="assets/hardware/deck_editor.png" alt="Customise your deck: the pages, the keys, and what the picked key does" width="800"></p>
+
+- **Click a key**, then choose what it does from the list, or search it. Give it your own label, icon and colour, or make it need a hold.
+- **Drag** one key onto another to swap them; hold Ctrl to copy. Delete clears a key. Ctrl+Z undoes.
+- **Pages** are on the left: add, copy, rename, reorder or delete them, and choose a Fizgig tab for a page to open with. If no key leads to a page, the editor says so, and offers to add one when the first page has room.
+- A deck with dials shows them under the keys, set the same way. A page has the same dials as the first page until you change one on it.
+- **Try it** runs the setup on screen with a made-up run, so nothing real happens.
+- Changes save as you go, and Done tells you if the last one couldn't be saved. Changing one of Fizgig's own makes your own copy and leaves the original alone. **Export** and **Import** share a setup as a file. A setup made for another size of deck is offered refitted to yours.
+
+### Fizgig's own setup
+
+<p align="center"><img src="assets/hardware/deck_pages.png" alt="Fizgig's own setup on a 15-key deck: Home, Training, Samples and Studio" width="800"></p>
+
+- **It follows the page:** switch tabs with the mouse and the deck goes to that tab's page (Training, Samples or Studio), or Home for a tab without one. A setup of your own can turn this off.
+- **Home:** keys for Fizgig's tabs (all of them on a 32-key deck), the run's status as a progress ring, the newest preview and the GPU's temperature and memory.
+- **Training:** the epoch, loss with a small chart, time left and speed; Start (or Resume), Pause, Stop, Sample now and Save now; the newest preview, the GPU, the queue (press to start the next run), and keys to Samples and Runs. **Stop is hold-to-stop**: a ring fills while you hold it, and a tap does nothing. That holds in every setup.
+- **Samples:** the newest preview of each prompt (tap one to put it on the bottom-left key), Sample now, and keys to step back and forward through this run's previews.
+- **Studio:** works the Studio tab on screen. The bottom-left key is the picture: tap it to switch between Baseline and Tweaked; it flashes when a new render lands. The middle row is one slider group at a time: − and + move it by 0.05 (hold to keep going), the key between shows its value, tap it to turn the group off or on, and hold it to put it back to 1. The arrows step between groups. The rest are Undo, Redo, Lucky, Freeze, Groups / Blocks (single blocks, and a donor's sliders when one is loaded), and Reset and Save, which both need a hold. The 32-key layout shows seven sliders at once.
+- **Hold a picture key** to see it across the whole deck; let go to come back. While you hold it, other keys move the picture and zoom in and out. In Studio, the top-left key swaps between Baseline and Tweaked at the same zoom and place.
+- When a run finishes, a green wave crosses the deck and its last preview fills it for a few seconds. A failed run turns the status key red.
+- After ten quiet minutes the deck dims and your first press only wakes it. The brightness and the time are in Preferences.
+
+On Linux, the deck needs a udev rule allowing your user to open it (the Stream Deck's USB vendor is `0fd9`).
+
+### A phone or tablet as a deck
+
+**Use a phone or tablet** in Preferences > Stream Deck shows a code to scan. The phone needs to reach this Fizgig over your network, the same as opening Fizgig itself on it. Pick the setup and the number of keys at the bottom of its screen; **Full screen** hides the browser. It keeps its own choice, runs alongside a real deck, and works with no deck at all.
+
+<p align="center"><img src="assets/hardware/phone_deck.png" alt="The Training page on a phone" width="600"></p>
+
+## Status screen
+
+On Windows, a spare monitor can show the run by itself: progress, loss, previews and the GPU, with buttons to tap on a touchscreen or click. In **Preferences > Status screen**, switch a monitor on. Fizgig covers the whole of it until you switch it off.
+
+<p align="center"><img src="assets/hardware/status_screen.png" alt="The Status layout on a wide screen" width="800"></p>
+
+- **Shows** picks a layout: Status (wide or tall), Previews, or Studio, with Baseline and Tweaked side by side and sliders you drag.
+- **Customise** opens the editor. Drag a card to move it and its corner to size it; add cards, or keys as on a deck (all but the ones that turn a deck's own pages and brightness), from the list. Give them a title and a colour (a picture keeps its own), and use a finer grid for more precise places. The monitor changes as you do, if it's switched on.
+- **Hold a picture** to fill the screen with it. Stop needs a hold here too.
+- Saving, sharing and Fizgig's own layouts work as they do for a deck.
+
+<p align="center"><img src="assets/hardware/screen_editor.png" alt="Customise your status screen: drag the cards, or add more from the list" width="800"></p>
+
+To add hardware Fizgig doesn't know, or write a setup by hand, see [Fizgig's hardware layer](HARDWARE_LAYER.md).
 
 ## Edit LoRA previews
 
