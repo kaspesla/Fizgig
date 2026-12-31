@@ -559,6 +559,16 @@ def nogc_batch_gb(desc, megapixels, pictures):
     return _peak((pts, 0.0), max(megapixels, min(p[0] for p in pts))) * (pictures - 1)
 
 
+def _mac_nogc(desc, megapixels):
+    """What a Mac's peak without checkpointing is against the measured (NVIDIA) figure, or None: leave it on.
+    H3's attention keeps no tables on a Mac (modules/mps_attention.py): a 73-frame clip peaked at 62 GB where the
+    figure says 51.8. Every other family trains through PyTorch's own there, which keeps each layer's [heads, S, S]
+    tables until the backward: by Klein 9B's sizes about 7 GB more at 0.25 MP, but some 65 GB more at 1 MP."""
+    if desc.key.startswith("minimax"):
+        return 1.2
+    return 1.5 if megapixels <= 0.3 else None
+
+
 def plan_checkpointing(desc, precision, blocks_to_swap, megapixels, free_gb=None, compiled=True, kind="", rank=8,
                        pictures=1):
     """Gradient checkpointing on or off: (on, reason). Off only on a big card (NOGC_MIN_CARD_GB+), for a compiled run with no block swap whose measured
@@ -586,6 +596,11 @@ def plan_checkpointing(desc, precision, blocks_to_swap, megapixels, free_gb=None
     if more is None:
         return True, f"on: no measured figure for {pictures} pictures a step without it at {megapixels:.2f} MP"
     need += more
+    if accel.is_mps():
+        times = _mac_nogc(desc, megapixels)
+        if times is None:
+            return True, f"on: without it a Mac keeps every layer's attention tables, too much at {megapixels:.2f} MP"
+        need *= times
     at = f"{megapixels:.2f} MP" + (f" x {pictures} pictures" if pictures > 1 else "")
     if need + NOGC_MARGIN_GB <= free_gb:
         return False, f"off: needs ~{need:.1f} GB at {at}, {free_gb:.1f} GB free"
@@ -608,6 +623,11 @@ def plan_partial_checkpointing(desc, precision, blocks_to_swap, megapixels, free
     if not at:
         return 0, ""
     mp, on_gb, per_block = min(at)
+    if accel.is_mps():
+        times = _mac_nogc(desc, megapixels)
+        if times is None:
+            return 0, ""
+        on_gb, per_block = on_gb * times, per_block * times
     if free_gb is None:
         free_gb = free_vram_gb()
     n = max(0, min(blocks - 1, int((free_gb - NOGC_MARGIN_GB - on_gb) // per_block)))

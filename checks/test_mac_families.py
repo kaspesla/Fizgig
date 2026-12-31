@@ -12,7 +12,6 @@ import test_simgpu_families as sim  # noqa: E402
 
 from fizgig.families.lora import FamilyLoRA  # noqa: E402
 from fizgig.families.registry import get as get_family  # noqa: E402
-from fizgig.utils import accel  # noqa: E402
 
 pytestmark = [pytest.mark.real_accel,
               pytest.mark.skipif(not torch.backends.mps.is_available(), reason="needs a Mac's graphics (MPS)")]
@@ -112,9 +111,8 @@ def test_family_trains_on_mps_as_on_the_cpu(key, monkeypatch):
             return randn(*size, device=device, generator=generator, **kw)
         return randn(*size, generator=torch.Generator().manual_seed(5), **kw).to(device)
     monkeypatch.setattr(torch, "randn", same_noise)
-    with monkeypatch.context() as m:
-        if key == "flux3":                         # it runs under the card's autocast: the CPU's stands in for it
-            m.setattr(accel, "is_gpu", lambda dev: True)
+    # Flux 3 runs under the card's bf16 autocast: the CPU's stands in for it
+    with torch.autocast("cpu", dtype=torch.bfloat16, enabled=key == "flux3"):
         want, want_g = _step(drv, dit, lat, cond, "cpu")
     got, got_g = _step(drv, dit, lat, cond, "mps")
     half = key == "flux3" or next(iter(dit.parameters())).dtype == torch.bfloat16

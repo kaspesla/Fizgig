@@ -125,6 +125,38 @@ def test_mac_plans_for_moss_and_h3_image(as_backend, monkeypatch):
     assert quant.plan(get("minimax_image"), None, "nf4", free_gb=40.0)[:2] == ("nf4", 0)
 
 
+def test_a_mac_goes_without_checkpointing_only_where_it_fits(as_backend, monkeypatch):
+    """The figures are NVIDIA's; a Mac's peak is higher (an H3 73-frame clip: 62 GB against 51.8), and past small
+    pictures PyTorch's own attention keeps far more, so those stay checkpointed."""
+    from fizgig.families import quant
+    from fizgig.families.registry import get
+    as_backend("mps")
+    monkeypatch.setattr(quant, "card_gb", lambda: 96.0)
+    h3 = lambda free: quant.plan_checkpointing(get("minimax"), "int8", 0, 5.8, free_gb=free, kind="clips")[0]
+    assert h3(60.0) and not h3(70.0)                      # 51.8 x 1.2 + the 4 GB margin = 66.2
+    klein = lambda mp: quant.plan_checkpointing(get("klein"), "bf16", 0, mp, free_gb=90.0)[0]
+    assert not klein(0.25) and klein(1.0)
+
+
+def test_refmod_never_swaps_on_a_mac(as_backend, monkeypatch):
+    from fizgig.minimax import common, loader, refmod
+    as_backend("mps")
+    seen = {}
+
+    class Dit:
+        requires_grad_ = eval = lambda self, *a: self
+        enable_gradient_checkpointing = lambda self: seen.update(ckpt=True)
+
+    monkeypatch.setattr(loader, "load_minimax_h3_dit", lambda path, **kw: (seen.update(kw), Dit())[1])
+    monkeypatch.setattr(common, "is_pruned_checkpoint", lambda p: True)
+    for int8, want in ((True, "int8"), (False, "hqq")):
+        monkeypatch.setattr(common, "int8_loadable", lambda p, v=int8: v)
+        for swap in ("auto", 20):
+            seen.clear()
+            assert refmod.plan_and_load_dit("x", device="mps", dtype=torch.bfloat16, base_quant="auto", blocks_to_swap=swap)[1:] == (want, 0)
+            assert seen["blocks_to_swap"] == 0 and seen["ckpt"]
+
+
 def test_float64_tables_match_on_a_mac():
     """The float64 sinusoids / DCT, worked out on the CPU on a Mac, are the CPU's numbers (run here on the CPU path;
     the MPS branch is the same function on .cpu())."""

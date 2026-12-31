@@ -15,6 +15,13 @@ import torch
 from fizgig.flux3.model import IN_CHANNELS, MODES, Packed
 from fizgig.utils import accel
 
+
+def card_autocast(device):
+    """The bf16 autocast the DiT runs under on a card (NVIDIA, AMD or a Mac's); on the CPU nothing, so a caller's own
+    CPU autocast stays as it is."""
+    return torch.autocast("mps" if device.type == "mps" else "cuda", dtype=torch.bfloat16, enabled=accel.is_gpu(device))
+
+
 ALPHA = 6.93                  # pipeline.py Pipeline.generate default
 IMAGE_ROPE_SCALE = 0.5        # pipeline.py
 DOWNSAMPLING_RATIO = 16
@@ -117,7 +124,7 @@ def sample(dit, txt, height, width, *, steps, seed, cfg=1.0, neg_txt=None, noise
     text = [text_item(neg_txt, device), text_item(txt, device)] if use_cfg else [text_item(txt, device)]
     packed = pack([[t, cond, (x, ids)] for t in text])
     n = len(sched) - 1
-    with torch.autocast(x.device.type, dtype=torch.bfloat16, enabled=accel.is_gpu(x.device)):
+    with card_autocast(x.device):
         for step in range(n):
             if on_step is not None:
                 on_step(step, n)

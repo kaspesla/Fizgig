@@ -60,9 +60,9 @@ class CausalConv3d(nn.Conv3d):
         return self._conv(x)
 
     def _conv(self, x):
-        """The convolution itself. On a Mac it runs as one conv2d per step of the kernel through time, summed: the
-        same numbers, many times faster than MPS's own conv3d."""
-        if x.device.type != "mps":
+        """The convolution itself. On a Mac in fp32 it runs as one conv2d per step of the kernel through time, summed:
+        the same numbers, about three times faster than MPS's own conv3d (which is the faster one in 16-bit)."""
+        if x.device.type != "mps" or x.dtype != torch.float32:
             return super().forward(x)
         b, _, t, _, _ = x.shape
         kt, (st, sh, sw) = self.kernel_size[0], self.stride

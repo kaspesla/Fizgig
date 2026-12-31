@@ -187,7 +187,7 @@ class Flux3Driver(FamilyDriver):
             xt, ids = xt[keep], ids[keep]
         packed = S.pack([[S.text_item(cond["tokens"], device), ref, (xt, ids)]])
         packed.timesteps["image"].fill_(t)
-        with torch.autocast(xt.device.type, dtype=torch.bfloat16, enabled=accel.is_gpu(xt.device)):
+        with S.card_autocast(xt.device):
             if dit.flow_map:   # a distilled DiT predicts the jump to a target time; training uses the Base
                 raise RuntimeError("Flux 3 trains on the Base checkpoint, not the distilled one")
             return dit(packed)
@@ -259,7 +259,7 @@ class Flux3Driver(FamilyDriver):
                          for c, xt in zip(cond["items"], xts)])
         for (a, b), (t, _) in zip(packed.mode_indices["image"], ts):
             packed.timesteps["image"][a:b] = t
-        with torch.autocast(latents.device.type, dtype=torch.bfloat16, enabled=accel.is_gpu(latents.device)):
+        with S.card_autocast(latents.device):
             if dit.flow_map:
                 raise RuntimeError("Flux 3 trains on the Base checkpoint, not the distilled one")
             pred = dit(packed)

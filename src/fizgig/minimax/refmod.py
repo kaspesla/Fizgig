@@ -733,7 +733,10 @@ def plan_and_load_dit(dit_path: str, *, device, dtype, base_quant: str = "auto",
     _ckpt = True
     # the planner's activation term scales with tokens: the whole sequence, in stills of `mp`
     mp_plan = float(mp) * max(1, int(stills_per_step))
-    if str(blocks_to_swap).lower() == "auto":
+    if accel.is_mps():           # a Mac: shared memory, so no block swap; int8 runs as bf16 maths there (driver._plan)
+        mode = ("int8" if int8 else "hqq") if base_quant == "auto" else base_quant
+        logger.info(f"[vram] refmod plan: a Mac, base {mode}, no block swap, checkpointing on")
+    elif str(blocks_to_swap).lower() == "auto":
         if torch.cuda.is_available():
             from fizgig.utils.device import plannable_free_vram
             free_gb = plannable_free_vram()
