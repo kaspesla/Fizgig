@@ -131,7 +131,7 @@ Linux ROCm cache scripts import `fizgig.rocm.cache_exit` only when `FIZGIG_GPU_B
 
 ### macOS (Apple Silicon — experimental)
 
-Training runs on an Apple Silicon Mac's graphics (PyTorch's MPS). Krea 2, MiniMax H3 (photos and video clips), MiniMax H3 Image, Klein 9B, MOSS-Image, Anima and SDXL have trained for real on a Mac. Every other model family passes the same small test (a tiny stand-in model trains on the Mac's graphics with the processor's results) but has not been run with its real files yet. Repair Studio renders Krea 2, MiniMax H3, Anima and SDXL, the Profiler runs, and Krea 2's full fine-tune trains and saves (85 GB of memory in all at 512 px on a 128 GB Mac). The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
+Training runs on an Apple Silicon Mac's graphics (PyTorch's MPS). Krea 2, MiniMax H3 (photos and video clips), MiniMax H3 Image, Klein 9B, MOSS-Image, Anima, SDXL and ACE-Step 1.5 XL have trained for real on a Mac. Every other model family passes the same small test (a tiny stand-in model trains on the Mac's graphics with the processor's results) but has not been run with its real files yet. Repair Studio renders Krea 2, MiniMax H3, Anima, SDXL and ACE-Step songs, the Profiler runs, and Krea 2's full fine-tune trains and saves (85 GB of memory in all at 512 px on a 128 GB Mac). The same installer and launchers as Linux (below) work as they are, from Homebrew's or python.org's Python 3.12. On a Mac:
 
 - **Memory is shared** with the rest of the Mac, so there is no block swap. Fizgig counts what Metal lets one app use (about three quarters of the RAM) less what other apps hold right now. Krea 2 at bf16 took about 28 GB at 512 px on an M3 Max (128 GB).
 - **Auto picks bf16** (Klein: your Base file as it is; BFL's fp8 file is turned into bf16 layer by layer as it runs). MiniMax H3 and H3 Image have no bf16 choice: Auto picks int8 (their int8 runs as bf16 maths on the stored codes, so it isn't the slow path), or HQQ for a file int8 can't load.
@@ -140,6 +140,8 @@ Training runs on an Apple Silicon Mac's graphics (PyTorch's MPS). Krea 2, MiniMa
 - **Gizmo** needs Tk, which Homebrew packages apart from Python: `brew install python-tk@3.12` (python.org's Python has it).
 - Krea 2 measured 10.8 s a step at 512 px on an M3 Max.
 - Anima measured 1.1 s a step (12 GB peak) and SDXL 0.5 s (11 GB) at 512 px, both without gradient checkpointing.
+- ACE-Step measured 1.65 s a step on songs of 30 to 45 seconds (12 GB peak) and 13 s on a 4-minute song (16 GB).
+- SAM 3's masks take 2 to 4 seconds a picture on the Mac's graphics, about 11 on its processor, and match.
 - MiniMax H3 at int8 measured about 5 s a step at 512 px on an M3 Max (128 GB), over a mix of 22-frame clips and stills, with a 51 GB peak. Caching a 22-frame clip took about 18 s. 73-frame clips at the same size (with their stills) took about 15 s a step, with a 62 GB peak.
 
 ### Linux / macOS (NVIDIA CUDA)
